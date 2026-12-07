@@ -3,10 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/lib/cart-context";
-import { formatPrice } from "@/lib/format";
+import { formatPrice, formatTimeRange12h, formatDeliveryDay, isLaterDay } from "@/lib/format";
 import { createOrder, getCommunities, getCustomerProfile, getDeliverySlots, getRestaurantInfo, validateCoupon } from "@/lib/api";
+import { INSTALL_PROMPT_FLAG } from "@/components/InstallAppPrompt";
 import Modal from "@/components/Modal";
 import { Community, CouponValidationResult, DeliverySlot } from "@/lib/types";
+import { describeFirstOrderDiscount, firstOrderDiscountFor, FirstOrderDiscountConfig } from "@/lib/discount";
+import { readOfferPhone } from "@/lib/offerPhone";
 import SiteHeader from "@/components/SiteHeader";
 
 // Same-device convenience: after a successful order, remember delivery details here
@@ -23,6 +26,17 @@ interface SavedCheckoutDetails {
   flatNumber: string;
 }
 
+/**
+ * How a chosen delivery window is identified in the form.
+ *
+ * <p>Day AND id, because the id alone is not unique in the list: when today is down to its last
+ * window the server also offers tomorrow's, and tonight's 9pm and tomorrow's 9pm are the same
+ * database row. Two radio inputs sharing a value would select one another.
+ */
+function slotKey(slot: DeliverySlot): string {
+  return `${slot.deliveryDate}#${slot.id}`;
+}
+
 export default function CheckoutPage() {
   const router = useRouter();
   const { lines, subtotal, clearCart, hydrated } = useCart();
@@ -34,6 +48,15 @@ export default function CheckoutPage() {
   // "express" is a sentinel rather than a slot id: express delivery is INSTEAD of a slot,
   // so it cannot be represented as one without inventing a fake row.
   const [deliveryChoice, setDeliveryChoice] = useState<string>("");
+  // The welcome offer as configured. Seeded with the server's own fallback so a slow or
+  // failed settings call previews the long-standing offer rather than nothing at all; the
+  // server recomputes the real figure at submit either way.
+  const [welcomeOffer, setWelcomeOffer] = useState<FirstOrderDiscountConfig>({
+    firstOrderDiscountEnabled: true,
+    firstOrderDiscountType: "PERCENT",
+    firstOrderDiscountValue: 50,
+    firstOrderDiscountMaxAmount: 100,
+  });
   const [expressEnabled, setExpressEnabled] = useState(false);
   const [expressMinutes, setExpressMinutes] = useState(20);
   const [confirmMessage, setConfirmMessage] = useState("");
@@ -67,6 +90,12 @@ export default function CheckoutPage() {
         setExpressEnabled(info.expressDeliveryEnabled);
         setExpressMinutes(info.expressDeliveryMinutes || 20);
         setConfirmMessage(info.orderConfirmMessage || "");
+        setWelcomeOffer({
+          firstOrderDiscountEnabled: info.firstOrderDiscountEnabled,
+          firstOrderDiscountType: info.firstOrderDiscountType,
+          firstOrderDiscountValue: info.firstOrderDiscountValue,
+          firstOrderDiscountMaxAmount: info.firstOrderDiscountMaxAmount,
+        });
       })
       // A failed settings call must not offer express by default -- the kitchen may have
       // switched it off, and promising 20 minutes it cannot meet is worse than not offering.
@@ -88,10 +117,17 @@ export default function CheckoutPage() {
       if (raw) {
         const saved: SavedCheckoutDetails = JSON.parse(raw);
         setForm((f) => ({ ...f, ...saved }));
+        return;
       }
     } catch {
       // ignore corrupt saved data
     }
+    // No previous order on this device, but they may have given their number to the offer
+    // popup when they filled the cart. Only ever the phone - that is all it collected - and
+    // only when nothing is prefilled already, so a real saved order always wins. Typing it
+    // here then triggers the usual lookup, which fills the address and settles eligibility.
+    const offerPhone = readOfferPhone();
+    if (offerPhone) setForm((f) => (f.customerPhone ? f : { ...f, customerPhone: offerPhone }));
   }, []);
 
   // A saved/looked-up community might have gone inactive since - don't leave a
@@ -228,7 +264,12 @@ export default function CheckoutPage() {
         // Only sent when it beats the welcome offer; otherwise it stays unused for next time.
         couponCode: coupon?.valid && couponWins ? coupon.code : undefined,
         expressDelivery: deliveryChoice === "express",
-        deliverySlotId: deliveryChoice && deliveryChoice !== "express" ? Number(deliveryChoice) : null,
+        deliverySlotId: chosenSlot ? chosenSlot.id : null,
+        // The day the tile the customer tapped was offering - not a detail, since the same
+        // slot id can appear for both days at once and the id alone would be ambiguous. The
+        // server also compares it with what it is offering now, so a page left open until the
+        // choice no longer exists is refused rather than silently booked for another day.
+        deliveryDate: chosenSlot ? chosenSlot.deliveryDate : null,
         items: lines.map((l) => ({
           menuItemId: l.menuItem.id,
           quantity: l.quantity,
@@ -245,6 +286,12 @@ export default function CheckoutPage() {
           flatNumber: form.flatNumber,
         };
         window.localStorage.setItem(SAVED_DETAILS_KEY, JSON.stringify(details));
+        // A first-time customer has just proved they want to order here. The confirmation page
+        // reads this flag and offers the app once - only on a first order, so a regular is never
+        // nagged. Set from isNewCustomer, which the phone lookup resolved against the server.
+        if (isNewCustomer) {
+          window.localStorage.setItem(INSTALL_PROMPT_FLAG, "1");
+        }
       } catch {
         // ignore storage errors (private browsing, quota, etc.) - not critical
       }
@@ -282,14 +329,36 @@ export default function CheckoutPage() {
   // Preview only - the backend independently verifies first-order eligibility, re-evaluates the
   // coupon and computes the authoritative discount, so this can't be gamed by tampering with
   // the client. Best-one-wins here mirrors what the server does, so the figure shown matches.
-  const welcomeDiscount = isNewCustomer ? Math.round(Math.min(subtotal * 0.5, 100) * 100) / 100 : 0;
+  const welcomeDiscount = isNewCustomer ? firstOrderDiscountFor(welcomeOffer, subtotal) : 0;
+  const welcomeOfferText = describeFirstOrderDiscount(welcomeOffer);
   const couponDiscount = coupon?.valid ? (coupon.discountAmount ?? 0) : 0;
   const couponWins = couponDiscount > welcomeDiscount;
   const estimatedDiscount = Math.max(welcomeDiscount, couponDiscount);
   const estimatedTotal = subtotal - estimatedDiscount;
 
+  // The list can span TWO days: today's remaining windows plus tomorrow's whenever today is
+  // down to its last one. Grouped by day for display, and in the order the server sent them,
+  // so today's group comes first.
+  // The window the customer actually tapped, resolved from the composite key.
+  const chosenSlot =
+    deliveryChoice && deliveryChoice !== "express"
+      ? slots.find((slot) => slotKey(slot) === deliveryChoice) ?? null
+      : null;
+
+  const slotDays = slots.reduce<{ date: string; slots: DeliverySlot[] }[]>((groups, slot) => {
+    const last = groups[groups.length - 1];
+    if (last && last.date === slot.deliveryDate) last.slots.push(slot);
+    else groups.push({ date: slot.deliveryDate, slots: [slot] });
+    return groups;
+  }, []);
+  // Only when tomorrow is the ONLY thing left - "today's times have closed" is wrong to say
+  // while one of today's windows is still sitting in the list above it.
+  const nextDayOnly = slotDays.length === 1 && isLaterDay(slotDays[0]?.date);
+
   return (
-    <main className="min-h-screen pb-48 max-w-lg mx-auto">
+    // pb-48 is gone with the floating bar it used to make room for; the form now ends with the
+    // totals, and only needs ordinary breathing room at the bottom.
+    <main className="min-h-screen pb-10 max-w-lg mx-auto">
       <SiteHeader title="Checkout" />
       <p className="px-5 pt-4 text-sm text-ink-soft">
         We currently deliver only to select apartment communities.
@@ -308,10 +377,14 @@ export default function CheckoutPage() {
           </div>
         )}
 
-        {isNewCustomer && (
+        {/* Nothing to announce when the kitchen has switched the welcome offer off. */}
+        {isNewCustomer && welcomeOffer.firstOrderDiscountEnabled && (
           <div className="rounded-xl border border-turmeric-dark bg-turmeric/20 px-4 py-3 text-sm text-ink">
-            <span className="font-semibold">First order? You&rsquo;re in luck</span> &mdash; get 50% off this
-            order (up to &#8377;100), applied automatically at checkout.
+            {/* Worded from the configured offer, not from a sentence typed here. A banner
+                still promising 50% after the kitchen switched to a flat amount is a promise
+                the server will not keep. */}
+            <span className="font-semibold">First order? You&rsquo;re in luck</span> &mdash; get{" "}
+            {welcomeOfferText}, applied automatically at checkout.
           </div>
         )}
 
@@ -412,7 +485,9 @@ export default function CheckoutPage() {
               onChange={(e) => { setCouponCode(e.target.value.toUpperCase()); setCoupon(null); }}
               placeholder="e.g. GBAE79V2"
               autoCapitalize="characters"
-              className="flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-ink font-mono uppercase"
+              // min-w-0 for the same reason as the track page: without it the input will not
+              // shrink below its intrinsic width and pushes Apply off a narrow screen.
+              className="flex-1 min-w-0 w-full rounded-xl border border-line bg-paper px-3 py-2 text-ink font-mono uppercase"
             />
             <button
               type="button"
@@ -436,10 +511,14 @@ export default function CheckoutPage() {
             customer fills in where it goes, then when. Rendered as a grid rather than a stacked
             list because there are several windows and a column of full-width rows pushed Notes
             and the Place order button off the first screen. */}
+        {/* Reaching this now means there is genuinely nothing on the books for EITHER day -
+            every window inactive or full - because the list rolls over to tomorrow on its own
+            once today runs out. It is no longer the ordinary late-evening case, so it no longer
+            says "order again tomorrow". */}
         {slots.length === 0 && !expressEnabled && (
           <p className="text-sm text-clay bg-clay/10 border border-clay/30 rounded-xl px-4 py-3">
-            No delivery times are available right now, so orders cannot be placed. Please try
-            again shortly.
+            No delivery times are available at the moment. Please check back shortly, or call us
+            and we&rsquo;ll sort it out.
           </p>
         )}
 
@@ -474,42 +553,68 @@ export default function CheckoutPage() {
                 </label>
               )}
 
-              {/* Unavailable slots are shown disabled rather than hidden. A customer whose
-                  usual 12:00 slot has simply passed or filled needs to see why it is gone,
-                  not a silently shorter list. */}
-              <div className="grid grid-cols-3 gap-1.5">
-                {slots.map((slot) => (
-                  <label
-                    key={slot.id}
-                    title={slot.unavailableReason || undefined}
-                    className={`relative flex flex-col items-center justify-center rounded-lg border px-1 py-1.5 text-center transition-colors ${
-                      !slot.available
-                        ? "border-line/60 bg-paper opacity-60 cursor-not-allowed"
-                        : deliveryChoice === String(slot.id)
-                          ? "border-sprout bg-leaf-pale cursor-pointer"
-                          : "border-line bg-paper-raised hover:border-sprout/60 cursor-pointer"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="deliveryChoice"
-                      value={String(slot.id)}
-                      disabled={!slot.available}
-                      checked={deliveryChoice === String(slot.id)}
-                      onChange={(e) => setDeliveryChoice(e.target.value)}
-                      className="sr-only"
-                    />
-                    {/* Times only - the slot has no name any more - and on ONE line, so a tile is
-                        a single row of text rather than a stacked block. */}
-                    <span className="font-semibold text-ink text-[11px] leading-tight whitespace-nowrap">
-                      {slot.startTime.slice(0, 5)}-{slot.endTime.slice(0, 5)}
-                    </span>
-                    {!slot.available && slot.unavailableReason && (
-                      <span className="text-[9px] text-clay leading-tight">{slot.unavailableReason}</span>
-                    )}
-                  </label>
-                ))}
-              </div>
+              {/* One block per day, each under its own heading. The windows repeat daily, so
+                  a bare "7:00-7:30 AM" says nothing about WHICH morning - and once both days
+                  are listed together the heading is the only thing separating tonight's last
+                  window from tomorrow's first. */}
+              {slotDays.map((day, i) => (
+                <div key={day.date} className={i > 0 ? "pt-1" : undefined}>
+                  {nextDayOnly ? (
+                    <p className="rounded-lg bg-turmeric/20 border border-turmeric/50 px-2.5 py-2 mb-1.5 text-[11px] font-semibold text-ink leading-snug">
+                      Today&rsquo;s delivery times have closed. These are for{" "}
+                      <span className="whitespace-nowrap">{formatDeliveryDay(day.date)}</span>.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] font-semibold text-ink-soft mb-1.5">
+                      {isLaterDay(day.date) ? "Or " : ""}
+                      <span className="whitespace-nowrap">{formatDeliveryDay(day.date)}</span>
+                    </p>
+                  )}
+
+                  {/* Unavailable slots are shown disabled rather than hidden. A customer whose
+                      usual 12:00 slot has simply passed or filled needs to see why it is gone,
+                      not a silently shorter list. */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {day.slots.map((slot) => {
+                      // Day AND id. The id alone stops being unique the moment both days are
+                      // listed: tonight's 9pm and tomorrow's 9pm are one slot row in the
+                      // database, and two radios sharing a value select each other.
+                      const key = slotKey(slot);
+                      return (
+                        <label
+                          key={key}
+                          title={slot.unavailableReason || undefined}
+                          className={`relative flex flex-col items-center justify-center rounded-lg border px-1 py-1.5 text-center transition-colors ${
+                            !slot.available
+                              ? "border-line/60 bg-paper opacity-60 cursor-not-allowed"
+                              : deliveryChoice === key
+                                ? "border-sprout bg-leaf-pale cursor-pointer"
+                                : "border-line bg-paper-raised hover:border-sprout/60 cursor-pointer"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="deliveryChoice"
+                            value={key}
+                            disabled={!slot.available}
+                            checked={deliveryChoice === key}
+                            onChange={(e) => setDeliveryChoice(e.target.value)}
+                            className="sr-only"
+                          />
+                          {/* Times only - the slot has no name any more - and on ONE line, so a
+                              tile is a single row of text rather than a stacked block. */}
+                          <span className="font-semibold text-ink text-[11px] leading-tight whitespace-nowrap">
+                            {formatTimeRange12h(slot.startTime, slot.endTime)}
+                          </span>
+                          {!slot.available && slot.unavailableReason && (
+                            <span className="text-[9px] text-clay leading-tight">{slot.unavailableReason}</span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
             <FieldError field="deliveryChoice" />
           </div>
@@ -528,10 +633,11 @@ export default function CheckoutPage() {
           />
         </div>
 
-      </form>
-
-      <div className="fixed bottom-4 left-0 right-0 px-5">
-        <div className="max-w-lg mx-auto bg-paper-raised border border-line rounded-2xl shadow-fresh px-5 py-4">
+        {/* Part of the page, NOT pinned to the bottom of the screen. As a floating bar it sat on
+            top of whatever field the customer was typing in, and on a phone the keyboard pushed
+            it over the inputs. In the flow, the customer reaches the totals by scrolling through
+            the form they just filled, reads what they are about to pay, and orders from there. */}
+        <div className="bg-paper-raised border border-line rounded-2xl shadow-fresh px-5 py-4">
           {estimatedDiscount > 0 && (
             <>
               <div className="flex items-center justify-between mb-1 text-sm">
@@ -540,7 +646,7 @@ export default function CheckoutPage() {
               </div>
               <div className="flex items-center justify-between mb-2 text-sm">
                 <span className="text-sprout-dark">
-                  {couponWins ? `${coupon?.name} (${coupon?.code})` : "Welcome offer (50% off, up to ₹100)"}
+                  {couponWins ? `${coupon?.name} (${coupon?.code})` : `Welcome offer (${welcomeOfferText})`}
                 </span>
                 <span className="font-mono text-sprout-dark">&minus;{formatPrice(estimatedDiscount)}</span>
               </div>
@@ -559,7 +665,8 @@ export default function CheckoutPage() {
             {submitting ? "Placing order..." : "Place order"}
           </button>
         </div>
-      </div>
+
+      </form>
 
       {showConfirm && (
         <Modal title="Confirm your order" onClose={() => setShowConfirm(false)}>

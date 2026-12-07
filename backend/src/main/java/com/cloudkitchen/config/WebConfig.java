@@ -23,10 +23,24 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
+        String[] origins = allowedOrigins.split(",");
+
+        // navigator.sendBeacon - which the site analytics uses, because it survives the page
+        // being navigated away from - always sends in credentials mode "include". Without
+        // allowCredentials the browser rejects the response and the event is lost silently:
+        // nothing breaks for the customer, the visit is simply never recorded.
+        //
+        // Safe with a named origin list, and the API authenticates with the X-Admin-Key header
+        // rather than a cookie. It is ILLEGAL with "*" though, and Spring refuses to start - so
+        // a deployment whose CORS_ALLOWED_ORIGINS is a wildcard keeps working as before and
+        // loses only the analytics, rather than failing to boot.
+        boolean wildcard = java.util.Arrays.stream(origins).anyMatch(o -> o.trim().equals("*"));
+
         registry.addMapping("/api/**")
-                .allowedOrigins(allowedOrigins.split(","))
+                .allowedOrigins(origins)
                 .allowedMethods("GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("*");
+                .allowedHeaders("*")
+                .allowCredentials(!wildcard);
     }
 
     @Override

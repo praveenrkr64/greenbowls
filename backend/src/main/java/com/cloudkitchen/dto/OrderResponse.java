@@ -2,6 +2,7 @@ package com.cloudkitchen.dto;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 public record OrderResponse(
@@ -24,6 +25,9 @@ public record OrderResponse(
         String deliveryAgentPhone,
         String deliverySlotLabel,
         String deliverySlotWindow,
+        // Null on orders placed before slots could roll over to the next day; those were all
+        // same-day, so the UI reads null as "the day it was ordered".
+        LocalDate deliveryDate,
         boolean expressDelivery,
         List<OrderItemResponse> items
 ) {

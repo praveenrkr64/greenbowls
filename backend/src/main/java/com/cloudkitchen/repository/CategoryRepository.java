@@ -6,4 +6,7 @@ import java.util.List;
 
 public interface CategoryRepository extends JpaRepository<Category, Long> {
     List<Category> findAllByOrderByNameAsc();
+
+    /** Menu display order: lowest sortOrder first, name as the tiebreak. */
+    List<Category> findAllByOrderBySortOrderAscNameAsc();
 }

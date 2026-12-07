@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.mrgreenbowls.app",
+      "sha256_cert_fingerprints": [
+        "B6:F1:26:C2:C3:7D:1A:26:2E:D5:38:66:48:41:4C:F3:C9:17:C8:81:14:68:60:D5:14:D2:A9:42:2E:32:FC:F3"
+      ]
+    }
+  }
+]

@@ -5,11 +5,12 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { cancelOrder, getOrder } from "@/lib/api";
 import { OrderResponse } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { formatDeliveryDay, formatPrice, formatTimeRange12h } from "@/lib/format";
 import { StatusBadge } from "@/components/OrderCard";
 import SiteHeader from "@/components/SiteHeader";
 import { getPushSupport, subscribeToOrderPush, PushSupport } from "@/lib/push";
 import { TERMINAL_STATUSES } from "@/lib/orderAlerts";
+import InstallAppPrompt from "@/components/InstallAppPrompt";
 
 export default function OrderConfirmationPage() {
   const params = useParams();
@@ -123,13 +124,14 @@ export default function OrderConfirmationPage() {
               disabled={subscribing}
               className="w-full text-sm text-sprout-dark border border-sprout/40 bg-leaf-pale rounded-xl py-2.5 font-medium disabled:opacity-60"
             >
-              {subscribing ? "Setting up..." : "Notify me when my order is out for delivery"}
+              {subscribing ? "Setting up..." : "Notify me about this order"}
             </button>
           )}
 
           {pushSupport === "ready" && (
             <p className="text-xs text-ink-soft text-center">
-              You will be notified when this order is out for delivery, even if you close this page.
+              You&rsquo;ll get a notification each time this order moves on &mdash; confirmed, being
+              prepared, on the way, delivered &mdash; even if you close this page.
             </p>
           )}
 
@@ -137,7 +139,7 @@ export default function OrderConfirmationPage() {
               the difference between an instruction and an apparent dead end. */}
           {pushSupport === "ios-needs-install" && (
             <p className="text-xs text-ink-soft text-center">
-              To get notified when your order is on the way, tap Share and then
+              To get notified as your order progresses, tap Share and then
               &ldquo;Add to Home Screen&rdquo;, then open this order from there.
             </p>
           )}
@@ -163,8 +165,10 @@ export default function OrderConfirmationPage() {
 
           <div className="space-y-3">
             {order.items.map((item, i) => (
-              <div key={i} className="flex items-start justify-between text-sm">
-                <div>
+              <div key={i} className="flex items-start justify-between gap-3 text-sm">
+                {/* min-w-0 lets the name wrap; without it the name's intrinsic width shoves
+                    the price out and the price wraps instead. */}
+                <div className="min-w-0">
                   <p className="text-ink font-medium">
                     {item.quantity} &times; {item.menuItemName}
                   </p>
@@ -172,7 +176,7 @@ export default function OrderConfirmationPage() {
                     <p className="text-ink-soft text-xs mt-0.5">{item.selections.join(", ")}</p>
                   )}
                 </div>
-                <span className="font-mono text-ink">{formatPrice(item.lineTotal)}</span>
+                <span className="font-mono text-ink shrink-0 whitespace-nowrap">{formatPrice(item.lineTotal)}</span>
               </div>
             ))}
           </div>
@@ -181,25 +185,44 @@ export default function OrderConfirmationPage() {
 
           {order.discountAmount > 0 && (
             <>
-              <div className="flex items-center justify-between text-sm">
+              <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="text-ink-soft">Subtotal</span>
-                <span className="font-mono text-ink-soft">{formatPrice(order.subtotalAmount)}</span>
+                <span className="font-mono text-ink-soft shrink-0 whitespace-nowrap">{formatPrice(order.subtotalAmount)}</span>
               </div>
-              <div className="flex items-center justify-between text-sm mt-1">
-                <span className="text-sprout-dark">{order.discountReason || "Discount"}</span>
-                <span className="font-mono text-sprout-dark">&minus;{formatPrice(order.discountAmount)}</span>
+              {/* items-start, not items-center: the discount reason is a full sentence that
+                  wraps on a phone, and the amount should sit level with its first line.
+                  shrink-0 + nowrap stop the amount itself breaking - at 320px the minus sign
+                  was ending up on one line and the figure on the next. */}
+              <div className="flex items-start justify-between gap-3 text-sm mt-1">
+                <span className="text-sprout-dark min-w-0">{order.discountReason || "Discount"}</span>
+                <span className="font-mono text-sprout-dark shrink-0 whitespace-nowrap">&minus;{formatPrice(order.discountAmount)}</span>
               </div>
               <div className="ticket-rule my-3" />
             </>
           )}
 
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <span className="font-semibold text-ink">Total</span>
-            <span className="font-mono text-lg text-ink">{formatPrice(order.totalAmount)}</span>
+            <span className="font-mono text-lg text-ink shrink-0 whitespace-nowrap">{formatPrice(order.totalAmount)}</span>
           </div>
 
           <div className="ticket-rule my-4" />
 
+          {/* WHEN, above where. A customer who ordered at 22:00 has been booked in for
+              tomorrow morning, and this page is the last chance to say so plainly before they
+              close the tab expecting food tonight. */}
+          {order.deliverySlotWindow && (
+            <p className="text-xs text-ink-soft mb-1">
+              Delivery:{" "}
+              <span className="font-semibold text-ink">
+                {order.deliveryDate ? `${formatDeliveryDay(order.deliveryDate)}, ` : ""}
+                {formatTimeRange12h(
+                  order.deliverySlotWindow.split(" - ")[0],
+                  order.deliverySlotWindow.split(" - ")[1],
+                )}
+              </span>
+            </p>
+          )}
           <p className="text-xs text-ink-soft">
             Delivering to: {order.communityName}, {order.tower}, Flat {order.flatNumber}
           </p>
@@ -226,6 +249,10 @@ export default function OrderConfirmationPage() {
           Order more
         </Link>
       </div>
+
+      {/* Offers the app, once, after a customer's first order. Renders nothing otherwise -
+          including inside the installed app itself. */}
+      <InstallAppPrompt />
     </main>
   );
 }

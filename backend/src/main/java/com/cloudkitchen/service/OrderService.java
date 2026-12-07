@@ -20,7 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -32,11 +31,6 @@ import java.util.stream.Collectors;
 
 @Service
 public class OrderService {
-
-    // Welcome offer: a customer's very first order (by phone number, across the app's
-    // whole history) gets half off, capped so a huge first order doesn't give away too much.
-    private static final BigDecimal FIRST_ORDER_DISCOUNT_RATE = new BigDecimal("0.5");
-    private static final BigDecimal FIRST_ORDER_DISCOUNT_CAP = new BigDecimal("100");
 
     private final OrderRepository orderRepository;
     private final MenuItemRepository menuItemRepository;
@@ -150,11 +144,15 @@ public class OrderService {
         BigDecimal discountAmount = BigDecimal.ZERO;
         String discountReason = null;
         if (isFirstOrder) {
-            discountAmount = orderTotal.multiply(FIRST_ORDER_DISCOUNT_RATE)
-                    .min(FIRST_ORDER_DISCOUNT_CAP)
-                    .setScale(2, RoundingMode.HALF_UP);
+            // Read from settings at order time, not from a constant and not from the checkout
+            // page: the kitchen can change the offer between a tab opening and Order being
+            // pressed, and whatever is configured NOW is what the customer gets. The reason
+            // string comes from the same object as the money, so the receipt cannot describe
+            // an offer the total does not match.
+            FirstOrderDiscount offer = restaurantSettingsService.getFirstOrderDiscount();
+            discountAmount = offer.amountFor(orderTotal);
             if (discountAmount.compareTo(BigDecimal.ZERO) > 0) {
-                discountReason = "Welcome offer - 50% off your first order (up to Rs 100)";
+                discountReason = offer.describeFor(discountAmount);
             }
         }
 
@@ -260,12 +258,17 @@ public class OrderService {
                 couponService.issueForDeliveredOrder(order.getCustomerPhone());
             }
         }
-        // Only on the TRANSITION into out-for-delivery, not on every save while already in it.
-        // An admin who re-selects the same status, or edits the order afterwards, must not
-        // buzz the customer a second time -- PushNotificationService also guards this, but not
+        // Only on a real TRANSITION, not on every save while already in the same status. An admin
+        // who re-selects the current status, or edits the order afterwards, must not buzz the
+        // customer again -- PushNotificationService guards this per subscription too, but not
         // re-entering here keeps the intent obvious.
-        if (status == OrderStatus.OUT_FOR_DELIVERY && previous != OrderStatus.OUT_FOR_DELIVERY) {
-            pushNotificationService.notifyOutForDelivery(order, restaurantSettingsService.getRestaurantName());
+        //
+        // Every status the customer cares about is pushed, not just out-for-delivery: someone who
+        // added the site to their home screen should be able to follow the order from confirmed
+        // through to delivered without keeping the page open. The service decides which statuses
+        // are worth a message.
+        if (status != previous) {
+            pushNotificationService.notifyStatusChange(order, status, restaurantSettingsService.getRestaurantName());
         }
         return response;
     }
@@ -415,7 +418,13 @@ public class OrderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Please choose a delivery time for your order.");
         }
-        order.setDeliverySlot(deliverySlotService.requireSelectable(request.getDeliverySlotId()));
+        // Both the window and the DAY. The slot alone is a time that repeats, so an order for
+        // tomorrow's 07:00 would otherwise reach the kitchen indistinguishable from one for
+        // this morning's.
+        var selected = deliverySlotService.requireSelectable(
+                request.getDeliverySlotId(), request.getDeliveryDate());
+        order.setDeliverySlot(selected.slot());
+        order.setDeliveryDate(selected.deliveryDate());
     }
 
     private OrderResponse toResponse(Order order) {
@@ -455,6 +464,7 @@ public class OrderService {
                 agent != null ? agent.getPhone() : null,
                 slot != null ? slot.getLabel() : null,
                 slot != null ? slot.getStartTime() + " - " + slot.getEndTime() : null,
+                order.getDeliveryDate(),
                 order.isExpressDelivery(),
                 items
         );

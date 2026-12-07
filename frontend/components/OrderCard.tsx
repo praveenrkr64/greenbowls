@@ -1,7 +1,7 @@
 "use client";
 
 import { DeliveryAgentAdmin, OrderResponse } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { formatDeliveryDay, formatPrice } from "@/lib/format";
 import { outForDeliveryWhatsAppLink } from "@/lib/whatsapp";
 import { applyCouponToOrder } from "@/lib/api";
 import { useState } from "react";
@@ -112,10 +112,24 @@ export default function OrderCard({ order, onStatusChange, agents, onAssignAgent
               Express delivery
             </span>
           ) : (
-            <span className="inline-flex items-center gap-2 rounded-lg bg-turmeric/25 border border-turmeric-dark/40 px-2.5 py-1 text-sm font-semibold text-ink">
-              {order.deliverySlotLabel}
+            // flex-wrap, not nowrap: the badge now carries a day as well as a window, and on
+            // a 320px admin screen that is more than one line's worth.
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-turmeric/25 border border-turmeric-dark/40 px-2.5 py-1 text-sm font-semibold text-ink">
+              {/* The DAY first. An order taken at 22:00 for tomorrow's 07:00 window is
+                  otherwise indistinguishable from one for this morning, and the kitchen finds
+                  out by cooking it a day early. Orders predating the column have no day and
+                  fall back to the window alone - they were all same-day. */}
+              {order.deliveryDate && (
+                <span className="whitespace-nowrap">{formatDeliveryDay(order.deliveryDate)}</span>
+              )}
+              {/* A name only when the kitchen gave the slot one. Most labels are just the
+                  window written out ("07:00 - 09:00"), and repeating it beside the window
+                  below would be noise; a real name like "Lunch" is worth keeping. */}
+              {order.deliverySlotLabel && order.deliverySlotLabel !== order.deliverySlotWindow && (
+                <span className="whitespace-nowrap">{order.deliverySlotLabel}</span>
+              )}
               {order.deliverySlotWindow && (
-                <span className="font-mono text-xs text-ink-soft">{order.deliverySlotWindow}</span>
+                <span className="font-mono text-xs text-ink-soft whitespace-nowrap">{order.deliverySlotWindow}</span>
               )}
             </span>
           )}

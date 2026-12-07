@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { CartLine } from "./types";
+import { trackAddToCart } from "./analytics";
 
 interface CartContextValue {
   lines: CartLine[];
@@ -40,6 +41,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [lines, hydrated]);
 
   function addLine(line: Omit<CartLine, "lineId">) {
+    // Every route into the cart goes through here, so this is the one place it needs firing.
+    trackAddToCart(line.menuItem.name);
     const lineId = `${line.menuItem.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setLines((prev) => [...prev, { ...line, lineId }]);
   }

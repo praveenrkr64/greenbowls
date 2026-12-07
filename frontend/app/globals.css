@@ -42,6 +42,27 @@ body {
   color: var(--ink);
 }
 
+/* iOS zooms the whole page in when a form field is focused whose font-size is under 16px, and
+   it does NOT zoom back out afterwards. On an iPhone that reads as the layout breaking: tap the
+   phone field on Track orders, and the page scales up enough to push the button past the right
+   edge, where it stays for every screen after. It is WebKit-only, so Chrome on Android and every
+   desktop browser look perfectly fine - which is exactly why it survives normal testing.
+   (Chrome on iOS is WebKit too, so it behaves the same as Safari.)
+
+   16px is the threshold Apple uses. Setting it on the controls themselves is the accessible fix;
+   the alternative, maximum-scale=1 in the viewport meta, works by banning pinch-zoom entirely
+   and punishes anyone who needs to magnify the page.
+
+   Scoped to coarse pointers so only touch devices pay the larger text; desktop keeps the
+   tighter sizing the designs use. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
 /* Clean modern divider, replacing the old dashed "nutrition ticket" rule. */
 .ticket-rule {
   border-top: 1px solid var(--line);

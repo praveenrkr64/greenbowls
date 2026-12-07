@@ -8,7 +8,8 @@ import {
   updateDeliverySlot,
   DeliverySlotPayload,
 } from "@/lib/api";
-import { DeliverySlotAdmin } from "@/lib/types";
+import { getAdminRestaurantInfo, updateRestaurantInfo } from "@/lib/api";
+import { DeliverySlotAdmin, RestaurantSettingsAdmin } from "@/lib/types";
 
 const EMPTY: DeliverySlotPayload = {
   startTime: "12:00",
@@ -30,6 +31,19 @@ export default function AdminDeliverySlotManager() {
   const [form, setForm] = useState<DeliverySlotPayload>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Lives in restaurant settings, but is shown here: someone deciding how many windows is
+  // "too few" is looking at the window list, not at the branding form.
+  const [nextDayThreshold, setNextDayThreshold] = useState<number | "">(2);
+  const [savedThreshold, setSavedThreshold] = useState(2);
+  // The whole settings object as loaded.
+  //
+  // The settings endpoint is only PARTIALLY partial: the popup, discount, mail and express
+  // fields are skipped when absent, but name, phone, styles, tagline, hero image, eyebrow,
+  // feature badges and admin email are written unconditionally. Sending just the threshold
+  // would therefore blank all of those. So the load is kept and handed straight back
+  // untouched, with only the threshold changed.
+  const [loadedSettings, setLoadedSettings] = useState<RestaurantSettingsAdmin | null>(null);
+  const [savingThreshold, setSavingThreshold] = useState(false);
 
   async function refresh() {
     try {
@@ -43,7 +57,59 @@ export default function AdminDeliverySlotManager() {
 
   useEffect(() => {
     refresh();
+    getAdminRestaurantInfo()
+      .then((info) => {
+        setNextDayThreshold(info.nextDaySlotsThreshold);
+        setSavedThreshold(info.nextDaySlotsThreshold);
+        setLoadedSettings(info);
+      })
+      // The slot list is the point of this screen; a settings call that fails must not take it
+      // down with it. The field simply keeps its default until a reload.
+      .catch(() => undefined);
   }, []);
+
+  async function handleSaveThreshold() {
+    const value = Number(nextDayThreshold);
+    if (!Number.isInteger(value) || value < 0) {
+      setError("Enter 0 or more.");
+      return;
+    }
+    if (!loadedSettings) {
+      setError("Settings are still loading. Try again in a moment.");
+      return;
+    }
+    setSavingThreshold(true);
+    setError(null);
+    try {
+      // Everything the endpoint overwrites unconditionally goes back exactly as it came,
+      // plus the one field this screen owns. The popup, discount and mail fields are left out
+      // entirely, which the backend reads as "unchanged".
+      const updated = await updateRestaurantInfo({
+        name: loadedSettings.name,
+        phone: loadedSettings.phone,
+        nameStyle: loadedSettings.nameStyle ?? "",
+        tagline: loadedSettings.tagline ?? "",
+        taglineStyle: loadedSettings.taglineStyle ?? "",
+        heroImageUrl: loadedSettings.heroImageUrl ?? "",
+        eyebrowText: loadedSettings.eyebrowText ?? "",
+        eyebrowStyle: loadedSettings.eyebrowStyle ?? "",
+        showFeatureBadges: loadedSettings.showFeatureBadges,
+        featureBadgesText: loadedSettings.featureBadgesText ?? "",
+        adminEmail: loadedSettings.adminEmail ?? "",
+        expressDeliveryEnabled: loadedSettings.expressDeliveryEnabled,
+        expressDeliveryMinutes: loadedSettings.expressDeliveryMinutes,
+        orderConfirmMessage: loadedSettings.orderConfirmMessage,
+        nextDaySlotsThreshold: value,
+      });
+      setLoadedSettings(updated);
+      setNextDayThreshold(updated.nextDaySlotsThreshold);
+      setSavedThreshold(updated.nextDaySlotsThreshold);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save that.");
+    } finally {
+      setSavingThreshold(false);
+    }
+  }
 
   function startEdit(slot: DeliverySlotAdmin) {
     setEditingId(slot.id);
@@ -111,6 +177,41 @@ export default function AdminDeliverySlotManager() {
       {error && (
         <p className="text-sm text-clay bg-clay/10 border border-clay/30 rounded-xl px-4 py-2">{error}</p>
       )}
+
+      {/* Sits above the slot list because it governs the whole list rather than any one slot. */}
+      <div className="bg-paper-raised border border-line rounded-2xl p-4 space-y-2">
+        <label className="block text-sm font-semibold text-ink" htmlFor="next-day-threshold">
+          Show tomorrow&rsquo;s times early
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-ink-soft">When today has</span>
+          <input
+            id="next-day-threshold"
+            type="number"
+            min={0}
+            step={1}
+            value={nextDayThreshold}
+            onChange={(e) => setNextDayThreshold(e.target.value === "" ? "" : Number(e.target.value))}
+            className="w-20 rounded-xl border border-line px-3 py-2 text-ink"
+          />
+          <span className="text-sm text-ink-soft">or fewer windows left, also offer tomorrow&rsquo;s.</span>
+          <button
+            type="button"
+            onClick={handleSaveThreshold}
+            disabled={savingThreshold || nextDayThreshold === "" || Number(nextDayThreshold) === savedThreshold}
+            className="rounded-xl bg-ink text-paper-raised text-sm font-semibold px-4 py-2 disabled:opacity-50"
+          >
+            {savingThreshold ? "Saving..." : "Save"}
+          </button>
+        </div>
+        {/* The two ends of the range are the ones worth spelling out: both are reasonable
+            choices, and neither is obvious from the number alone. */}
+        <p className="text-xs text-ink-soft">
+          {Number(nextDayThreshold) === 0
+            ? "Set to 0 — tomorrow's times appear only once today is completely closed."
+            : `A customer who opens checkout with ${nextDayThreshold} or fewer windows left today also sees tomorrow's, each under its own date.`}
+        </p>
+      </div>
 
       <form onSubmit={handleSave} className="bg-paper-raised border border-line rounded-2xl p-4 space-y-3">
         <div className="grid grid-cols-2 gap-3">

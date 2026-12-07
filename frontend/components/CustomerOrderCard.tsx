@@ -1,7 +1,7 @@
 "use client";
 
 import { OrderResponse } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { formatDeliveryDay, formatPrice, formatTimeRange12h } from "@/lib/format";
 import { StatusBadge } from "./OrderCard";
 
 interface CustomerOrderCardProps {
@@ -39,6 +39,20 @@ export default function CustomerOrderCard({ order, onCancel, cancelling }: Custo
 
       <div className="ticket-rule my-3" />
 
+      {/* The day as well as the window. This is the customer's own list of orders, and the
+          one placed last night for this morning has to be legible as such. */}
+      {order.deliverySlotWindow && (
+        <p className="text-xs text-ink-soft mb-1">
+          Delivery:{" "}
+          <span className="font-semibold text-ink">
+            {order.deliveryDate ? `${formatDeliveryDay(order.deliveryDate)}, ` : ""}
+            {formatTimeRange12h(
+              order.deliverySlotWindow.split(" - ")[0],
+              order.deliverySlotWindow.split(" - ")[1],
+            )}
+          </span>
+        </p>
+      )}
       <p className="text-xs text-ink-soft">
         Delivering to: {order.communityName}, {order.tower}, Flat {order.flatNumber}
       </p>

@@ -6,6 +6,7 @@ import { DeliveryAgentAdmin, OrderResponse } from "@/lib/types";
 import AdminMenuManager from "@/components/AdminMenuManager";
 import AdminCategoryManager from "@/components/AdminCategoryManager";
 import AdminDeliverySlotManager from "@/components/AdminDeliverySlotManager";
+import AdminOfferLeadManager from "@/components/AdminOfferLeadManager";
 import AdminExpenseManager from "@/components/AdminExpenseManager";
 import AdminCustomerManager from "@/components/AdminCustomerManager";
 import AdminCommunityManager from "@/components/AdminCommunityManager";
@@ -15,10 +16,11 @@ import AdminSubscriptionManager from "@/components/AdminSubscriptionManager";
 import AdminCouponManager from "@/components/AdminCouponManager";
 import AdminHeroSlideManager from "@/components/AdminHeroSlideManager";
 import AdminRestaurantSettingsManager from "@/components/AdminRestaurantSettingsManager";
+import AdminAnalyticsManager from "@/components/AdminAnalyticsManager";
 import OrderCard, { STATUS_FLOW, STATUS_LABEL } from "@/components/OrderCard";
 import { BellIcon } from "@/components/icons";
 
-const TABS = ["orders", "menu", "categories", "slots", "subscriptions", "coupons", "costs", "customers", "communities", "deliveryAgents", "settings"] as const;
+const TABS = ["orders", "menu", "categories", "slots", "subscriptions", "offerNumbers", "coupons", "costs", "customers", "communities", "deliveryAgents", "visitors", "settings"] as const;
 type Tab = (typeof TABS)[number];
 
 const TAB_LABEL: Record<Tab, string> = {
@@ -27,11 +29,13 @@ const TAB_LABEL: Record<Tab, string> = {
   categories: "Categories",
   slots: "Slots",
   subscriptions: "Plans",
+  offerNumbers: "Offer numbers",
   coupons: "Coupons",
   costs: "Costs",
   customers: "Customers",
   communities: "Communities",
   deliveryAgents: "Agents",
+  visitors: "Visitors",
   settings: "Settings",
 };
 
@@ -303,6 +307,8 @@ export default function AdminOrdersPage() {
 
       {tab === "subscriptions" && <AdminSubscriptionManager />}
 
+      {tab === "offerNumbers" && <AdminOfferLeadManager />}
+
       {tab === "coupons" && <AdminCouponManager />}
 
       {tab === "costs" && <AdminExpenseManager />}
@@ -312,6 +318,8 @@ export default function AdminOrdersPage() {
       {tab === "communities" && <AdminCommunityManager />}
 
       {tab === "deliveryAgents" && <AdminDeliveryAgentManager />}
+
+      {tab === "visitors" && <AdminAnalyticsManager />}
 
       {tab === "settings" && (
         <div className="px-5 mt-4">

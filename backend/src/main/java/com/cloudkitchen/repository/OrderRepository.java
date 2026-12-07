@@ -15,8 +15,25 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     // drifts the moment an order is cancelled or deleted, and the drift is silent -- a slot
     // reads as full while the kitchen is idle. Counting rows is cheap at this order volume
     // and cannot go stale.
-    long countByDeliverySlotIdAndCreatedAtBetweenAndStatusNot(
-            Long deliverySlotId, Instant from, Instant to, OrderStatus excludedStatus);
+    /** Orders placed in a window - shown beside the traffic numbers for context. */
+    long countByCreatedAtBetween(java.time.Instant from, java.time.Instant to);
+
+    /**
+     * How many orders a slot holds for a given DELIVERY day, cancellations excluded.
+     *
+     * <p>Counted on deliveryDate, not createdAt. Those were the same thing while slots were
+     * only ever offered for the current day; they stopped being the same once a late-evening
+     * customer can book tomorrow morning. Counting by createdAt would charge that order to
+     * tonight's capacity and then let tomorrow's 07:00 window fill up all over again.
+     *
+     * <p>Orders predating the deliveryDate column have null and so count towards no day. They
+     * are all long delivered, and inventing a date for them to count against would be worse.
+     */
+    /** Whether any order references this slot - checked before allowing it to be deleted. */
+    boolean existsByDeliverySlotId(Long deliverySlotId);
+
+    long countByDeliverySlotIdAndDeliveryDateAndStatusNot(
+            Long deliverySlotId, java.time.LocalDate deliveryDate, OrderStatus excludedStatus);
 
     // findById(Long) and findAll(Pageable) are inherited from JpaRepository
     List<Order> findAllByOrderByCreatedAtDesc();

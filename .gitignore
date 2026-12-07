@@ -45,3 +45,11 @@ next-env.d.ts
 # Local dev-server launch config for Claude Code. Machine-specific absolute paths,
 # nothing the project needs.
 .claude/
+
+# Android signing material. The keystore IS the app's identity: anyone holding it
+# can publish an update that Play and every installed phone will accept as genuine.
+# Keep it outside this repo entirely; these rules are a second line of defence.
+*.keystore
+*.jks
+keystore.properties
+android-twa/

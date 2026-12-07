@@ -2,6 +2,8 @@ package com.cloudkitchen.entity;
 
 import jakarta.persistence.*;
 
+import java.math.BigDecimal;
+
 // Single site-wide row (always id=1) - the restaurant's display name, contact phone,
 // and an optional raw CSS style string applied to the name on the customer menu page.
 @Entity
@@ -109,6 +111,76 @@ public class RestaurantSettings {
     @Column(length = 500)
     private String orderConfirmMessage;
 
+    // The welcome popup a first-time visitor sees. Every part is editable because a promotion is
+    // exactly the kind of thing that changes on a Friday afternoon - the discount, the wording,
+    // or simply switching it off when the offer ends - and none of that should need a deploy.
+    //
+    // Boolean rather than boolean, nullable with no default: ddl-auto=update cannot add a NOT
+    // NULL column to a table that already has a row. Null is read as ON, so the popup keeps
+    // working exactly as it does today until someone deliberately turns it off.
+    private Boolean welcomePopupEnabled;
+
+    @Column(length = 100)
+    private String welcomePopupHeadline;
+
+    @Column(length = 200)
+    private String welcomePopupSubtext;
+
+    @Column(length = 400)
+    private String welcomePopupBody;
+
+    @Column(length = 60)
+    private String welcomePopupButtonLabel;
+
+    // How few windows today has to be down to before tomorrow's are shown alongside them.
+    // Editable because it is a judgement about the kitchen's own evening, not a constant: how
+    // late a customer will still order, and how willing the kitchen is to take tomorrow's
+    // orders early, are things only the kitchen knows and may want to change by the season.
+    //
+    // Nullable, like every column added after this table had a row: null reads as 2, which is
+    // what was hard-coded when this became configurable.
+    private Integer nextDaySlotsThreshold;
+
+    // The welcome offer actually GRANTED to a first-time phone number - as opposed to the
+    // popup above, which only advertises it. "50% up to Rs 100" and "flat Rs 50" are the same
+    // promotion with different arithmetic, and switching between them should not need a deploy.
+    //
+    // Nullable with no default, like every column added after this table had a row in it:
+    // ddl-auto=update cannot add NOT NULL to a populated table. Null reads as the offer that
+    // was hard-coded before this screen existed - 50% off, capped at Rs 100 - so a kitchen
+    // that never opens the screen sees no change.
+    private Boolean firstOrderDiscountEnabled;
+
+    /** PERCENT or FLAT. Null reads as PERCENT. */
+    @Column(length = 20)
+    private String firstOrderDiscountType;
+
+    /** 50 means "50%" for PERCENT and "Rs 50" for FLAT. Null reads as 50. */
+    @Column(precision = 10, scale = 2)
+    private BigDecimal firstOrderDiscountValue;
+
+    /** The ceiling on a PERCENT discount. Meaningless for FLAT, which is already a ceiling. */
+    @Column(precision = 10, scale = 2)
+    private BigDecimal firstOrderDiscountMaxAmount;
+
+    // A second, ALWAYS-SHOWN notice: a running promotion, or "closed today". Separate from the
+    // welcome popup because the two answer different questions - the welcome offer is a
+    // one-time greeting for a first-time visitor, this is a standing message everyone needs on
+    // every visit. Sharing one popup between them would mean choosing which rule to break.
+    private Boolean noticePopupEnabled;
+
+    @Column(length = 100)
+    private String noticePopupHeadline;
+
+    @Column(length = 200)
+    private String noticePopupSubtext;
+
+    @Column(length = 400)
+    private String noticePopupBody;
+
+    @Column(length = 60)
+    private String noticePopupButtonLabel;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -174,4 +246,49 @@ public class RestaurantSettings {
 
     public String getOrderConfirmMessage() { return orderConfirmMessage; }
     public void setOrderConfirmMessage(String orderConfirmMessage) { this.orderConfirmMessage = orderConfirmMessage; }
+
+    public Boolean getWelcomePopupEnabled() { return welcomePopupEnabled; }
+    public void setWelcomePopupEnabled(Boolean welcomePopupEnabled) { this.welcomePopupEnabled = welcomePopupEnabled; }
+
+    public String getWelcomePopupHeadline() { return welcomePopupHeadline; }
+    public void setWelcomePopupHeadline(String welcomePopupHeadline) { this.welcomePopupHeadline = welcomePopupHeadline; }
+
+    public String getWelcomePopupSubtext() { return welcomePopupSubtext; }
+    public void setWelcomePopupSubtext(String welcomePopupSubtext) { this.welcomePopupSubtext = welcomePopupSubtext; }
+
+    public String getWelcomePopupBody() { return welcomePopupBody; }
+    public void setWelcomePopupBody(String welcomePopupBody) { this.welcomePopupBody = welcomePopupBody; }
+
+    public String getWelcomePopupButtonLabel() { return welcomePopupButtonLabel; }
+    public void setWelcomePopupButtonLabel(String welcomePopupButtonLabel) { this.welcomePopupButtonLabel = welcomePopupButtonLabel; }
+
+    public Integer getNextDaySlotsThreshold() { return nextDaySlotsThreshold; }
+    public void setNextDaySlotsThreshold(Integer nextDaySlotsThreshold) { this.nextDaySlotsThreshold = nextDaySlotsThreshold; }
+
+    public Boolean getFirstOrderDiscountEnabled() { return firstOrderDiscountEnabled; }
+    public void setFirstOrderDiscountEnabled(Boolean firstOrderDiscountEnabled) { this.firstOrderDiscountEnabled = firstOrderDiscountEnabled; }
+
+    public String getFirstOrderDiscountType() { return firstOrderDiscountType; }
+    public void setFirstOrderDiscountType(String firstOrderDiscountType) { this.firstOrderDiscountType = firstOrderDiscountType; }
+
+    public BigDecimal getFirstOrderDiscountValue() { return firstOrderDiscountValue; }
+    public void setFirstOrderDiscountValue(BigDecimal firstOrderDiscountValue) { this.firstOrderDiscountValue = firstOrderDiscountValue; }
+
+    public BigDecimal getFirstOrderDiscountMaxAmount() { return firstOrderDiscountMaxAmount; }
+    public void setFirstOrderDiscountMaxAmount(BigDecimal firstOrderDiscountMaxAmount) { this.firstOrderDiscountMaxAmount = firstOrderDiscountMaxAmount; }
+
+    public Boolean getNoticePopupEnabled() { return noticePopupEnabled; }
+    public void setNoticePopupEnabled(Boolean noticePopupEnabled) { this.noticePopupEnabled = noticePopupEnabled; }
+
+    public String getNoticePopupHeadline() { return noticePopupHeadline; }
+    public void setNoticePopupHeadline(String noticePopupHeadline) { this.noticePopupHeadline = noticePopupHeadline; }
+
+    public String getNoticePopupSubtext() { return noticePopupSubtext; }
+    public void setNoticePopupSubtext(String noticePopupSubtext) { this.noticePopupSubtext = noticePopupSubtext; }
+
+    public String getNoticePopupBody() { return noticePopupBody; }
+    public void setNoticePopupBody(String noticePopupBody) { this.noticePopupBody = noticePopupBody; }
+
+    public String getNoticePopupButtonLabel() { return noticePopupButtonLabel; }
+    public void setNoticePopupButtonLabel(String noticePopupButtonLabel) { this.noticePopupButtonLabel = noticePopupButtonLabel; }
 }

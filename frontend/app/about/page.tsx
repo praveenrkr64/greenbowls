@@ -3,6 +3,7 @@ import SiteHeader from "@/components/SiteHeader";
 import { getRestaurantInfo } from "@/lib/api";
 import { RestaurantInfo } from "@/lib/types";
 import { ChevronIcon, LeafIcon, PhoneIcon } from "@/components/icons";
+import { renderRichText } from "@/lib/richText";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,7 @@ export default async function AboutPage() {
           <div className="mt-5 space-y-4">
             {about.split(/\n\s*\n/).map((paragraph, i) => (
               <p key={i} className="text-ink-soft leading-relaxed whitespace-pre-line">
-                {paragraph.trim()}
+                {renderRichText(paragraph.trim())}
               </p>
             ))}
           </div>

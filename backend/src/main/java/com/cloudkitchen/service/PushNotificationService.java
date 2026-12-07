@@ -2,6 +2,7 @@ package com.cloudkitchen.service;
 
 import com.cloudkitchen.dto.PushSubscriptionRequest;
 import com.cloudkitchen.entity.Order;
+import com.cloudkitchen.entity.OrderStatus;
 import com.cloudkitchen.repository.OrderRepository;
 import com.cloudkitchen.repository.PushSubscriptionRepository;
 import nl.martijndwars.webpush.Notification;
@@ -97,54 +98,91 @@ public class PushNotificationService {
     }
 
     /**
-     * Pushes the out-for-delivery message to every browser subscribed to this order.
+     * What the customer is told for each status. NEW is absent on purpose: the customer has just
+     * placed the order and is looking at the confirmation page, so notifying them of their own
+     * action would be noise. A status with no entry here simply does not notify, which also means
+     * a new status added to the enum stays silent until someone writes words for it.
+     */
+    private static String titleFor(OrderStatus status) {
+        return switch (status) {
+            case CONFIRMED -> "Order confirmed";
+            case PREPARING -> "Your food is being prepared";
+            case OUT_FOR_DELIVERY -> "Your order is on the way";
+            case DELIVERED -> "Order delivered";
+            case CANCELLED -> "Order cancelled";
+            default -> null;
+        };
+    }
+
+    private static String bodyFor(OrderStatus status, String restaurantName, long orderId) {
+        return switch (status) {
+            case CONFIRMED -> "%s has confirmed order #%d.".formatted(restaurantName, orderId);
+            case PREPARING -> "%s has started preparing order #%d.".formatted(restaurantName, orderId);
+            case OUT_FOR_DELIVERY -> "%s has sent order #%d out for delivery.".formatted(restaurantName, orderId);
+            case DELIVERED -> "Order #%d has been delivered. Enjoy your meal!".formatted(orderId);
+            case CANCELLED -> "Order #%d has been cancelled.".formatted(orderId);
+            default -> null;
+        };
+    }
+
+    /**
+     * Pushes an order's new status to every browser subscribed to that order, so a customer who
+     * added the site to their home screen follows the order without keeping the page open.
      *
-     * <p>Never throws. A push failure must not roll back or fail the status update that
-     * triggered it — the order really is out for delivery whether or not the phone was
-     * reachable, and an admin should not see an error for something outside the kitchen.
+     * <p>Never throws. A push failure must not roll back or fail the status update that triggered
+     * it - the food really is on its way whether or not the phone was reachable, and an admin
+     * should not see an error for something outside the kitchen.
      *
-     * <p>Sends at most once per order: subscriptions are stamped with notifiedAt, so a second
-     * status change back and forth cannot produce a second buzz, and two devices subscribed to
-     * the same order do not each trigger their own round.
+     * <p>Each subscription announces a given status at most once, so an admin re-saving the same
+     * status, or two devices watching one order, cannot buzz the customer twice.
      */
     @Transactional
-    public void notifyOutForDelivery(Order order, String restaurantName) {
+    public void notifyStatusChange(Order order, OrderStatus status, String restaurantName) {
         if (!isEnabled()) {
             return;
+        }
+        String title = titleFor(status);
+        String body = bodyFor(status, restaurantName.replace("\"", ""), order.getId());
+        if (title == null || body == null) {
+            return; // nothing worth saying for this status
         }
         List<com.cloudkitchen.entity.PushSubscription> subscriptions =
                 subscriptionRepository.findByOrderId(order.getId());
         if (subscriptions.isEmpty()) {
             return;
         }
-        if (subscriptions.stream().anyMatch(s -> s.getNotifiedAt() != null)) {
-            log.debug("[push] order {} already notified, skipping", order.getId());
-            return;
-        }
 
         String payload = """
-                {"title":"Your order is on the way",\
-                "body":"%s has sent order #%d out for delivery.",\
+                {"title":"%s",\
+                "body":"%s",\
                 "orderId":%d}"""
-                .formatted(restaurantName.replace("\"", ""), order.getId(), order.getId());
+                .formatted(title, body, order.getId());
 
         for (com.cloudkitchen.entity.PushSubscription subscription : subscriptions) {
+            // Per-subscription rather than per-order: a phone that subscribed late should still
+            // hear about the next status, instead of being skipped because another device was
+            // already told about an earlier one.
+            if (status.name().equals(subscription.getLastNotifiedStatus())) {
+                continue;
+            }
             try {
                 PushService pushService = new PushService(publicKey, privateKey, subject);
                 Notification notification = new Notification(
                         subscription.getEndpoint(), subscription.getP256dh(),
                         subscription.getAuth(), payload.getBytes());
                 var response = pushService.send(notification);
-                int status = response.getStatusLine().getStatusCode();
-                if (status == 404 || status == 410) {
+                // httpStatus, not status: `status` is the ORDER's status parameter now.
+                int httpStatus = response.getStatusLine().getStatusCode();
+                if (httpStatus == 404 || httpStatus == 410) {
                     // The push service is telling us this subscription is dead — the browser was
                     // uninstalled, or permission revoked. Keeping it means retrying forever.
-                    log.info("[push] subscription gone (HTTP {}), removing: order {}", status, order.getId());
+                    log.info("[push] subscription gone (HTTP {}), removing: order {}", httpStatus, order.getId());
                     subscriptionRepository.deleteByEndpoint(subscription.getEndpoint());
-                } else if (status >= 300) {
-                    log.warn("[push] push for order {} returned HTTP {}", order.getId(), status);
+                } else if (httpStatus >= 300) {
+                    log.warn("[push] push for order {} returned HTTP {}", order.getId(), httpStatus);
                 } else {
                     subscription.setNotifiedAt(Instant.now());
+                    subscription.setLastNotifiedStatus(status.name());
                     subscriptionRepository.save(subscription);
                 }
             } catch (Exception e) {

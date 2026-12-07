@@ -1,4 +1,4 @@
-import { Category, Community, Coupon, CouponType, CouponValidationResult, HeroSlide, HeroSlideAdmin, SubscriptionRequest, CommunityAdmin, Customer, CustomerProfile, DeliveryAgentAdmin, DeliverySlot, DeliverySlotAdmin, Expense, ExpenseSummary, MenuItem, MenuItemAdmin, OrderResponse, PageResponse, PromoBanner, PromoBannerAdmin, RestaurantInfo, RestaurantSettingsAdmin } from "./types";
+import { AnalyticsSummary, Category, Community, Coupon, CouponType, CouponValidationResult, HeroSlide, HeroSlideAdmin, SubscriptionRequest, CommunityAdmin, Customer, CustomerProfile, DeliveryAgentAdmin, DeliverySlot, DeliverySlotAdmin, Expense, ExpenseSummary, MenuItem, MenuItemAdmin, OrderResponse, PageResponse, PromoBanner, PromoBannerAdmin, RestaurantInfo, RestaurantSettingsAdmin } from "./types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080";
 
@@ -41,6 +41,8 @@ export function getCategories(): Promise<Category[]> {
 export interface CategoryAdminPayload {
   name: string;
   description: string;
+  /** Omitted leaves the category where it is. */
+  sortOrder?: number;
 }
 
 export function getAdminCategories(): Promise<Category[]> {
@@ -97,6 +99,25 @@ export interface RestaurantInfoPayload {
   heroRotationMs?: number;
   orderConfirmMessage: string;
   aboutUs?: string;
+  /** First-visit offer popup. Optional, so forms that don't own these leave them unchanged. */
+  welcomePopupEnabled?: boolean;
+  welcomePopupHeadline?: string;
+  welcomePopupSubtext?: string;
+  welcomePopupBody?: string;
+  welcomePopupButtonLabel?: string;
+  noticePopupEnabled?: boolean;
+  noticePopupHeadline?: string;
+  noticePopupSubtext?: string;
+  noticePopupBody?: string;
+  noticePopupButtonLabel?: string;
+  /** Show tomorrow's windows once today is down to this many or fewer. */
+  nextDaySlotsThreshold?: number;
+  /** The welcome offer itself. Optional like the rest: a form that omits it leaves it alone. */
+  firstOrderDiscountEnabled?: boolean;
+  firstOrderDiscountType?: string;
+  firstOrderDiscountValue?: number;
+  /** Zero or negative clears the ceiling. */
+  firstOrderDiscountMaxAmount?: number | null;
   mailHost?: string;
   mailPort?: number | null;
   mailUsername?: string;
@@ -209,6 +230,9 @@ export interface CreateOrderPayload {
   // Exactly one of these: a slot for a scheduled delivery, or express for a 20-minute one.
   // The server re-validates both, so sending neither is allowed and simply means no slot.
   deliverySlotId?: number | null;
+  // The day the checkout page was offering. Sent so the server can refuse a stale pick: a page
+  // opened at 21:50 offers tonight, and by 22:10 the same slot id means tomorrow morning.
+  deliveryDate?: string | null;
   expressDelivery?: boolean;
   customerName: string;
   customerPhone: string;
@@ -223,6 +247,40 @@ export interface CreateOrderPayload {
     quantity: number;
     selectedOptionIds: number[];
   }[];
+}
+
+/**
+ * Records a phone number left at the offer popup, so the kitchen can run promotions to people
+ * who filled a cart. Fire-and-forget by design: the customer gave a number to claim an offer,
+ * and the offer itself is decided at checkout - a failure here must never cost them it.
+ */
+export function captureOfferLead(phone: string): Promise<void> {
+  return request<void>("/api/offer-leads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phone }),
+  });
+}
+
+export interface OfferLead {
+  id: number;
+  phone: string;
+  createdAt: string;
+  lastSeenAt: string;
+  source: string;
+  /** Whether this number has since ordered - the promotion is for the ones where it has not. */
+  hasOrdered: boolean;
+}
+
+export function getOfferLeads(): Promise<OfferLead[]> {
+  return request<OfferLead[]>("/api/admin/offer-leads", { headers: adminHeaders });
+}
+
+export function deleteOfferLead(id: number): Promise<void> {
+  return request<void>(`/api/admin/offer-leads/${id}`, {
+    method: "DELETE",
+    headers: adminHeaders,
+  });
 }
 
 export function getDeliverySlots(): Promise<DeliverySlot[]> {
@@ -644,5 +702,12 @@ export function applyCouponToOrder(orderId: number, code: string): Promise<Order
     method: "PATCH",
     headers: adminHeaders,
     body: JSON.stringify({ code }),
+  });
+}
+
+/** Site traffic between two YYYY-MM-DD dates, both days included. */
+export function getAnalytics(from: string, to: string): Promise<AnalyticsSummary> {
+  return request<AnalyticsSummary>(`/api/admin/analytics?from=${from}&to=${to}`, {
+    headers: adminHeaders,
   });
 }

@@ -9,11 +9,16 @@ import IdleMenuRefresh from "@/components/IdleMenuRefresh";
 import { Category, HeroSlide, MenuItem, PromoBanner, RestaurantInfo } from "@/lib/types";
 import { parseInlineStyle } from "@/lib/format";
 import { ChevronIcon, DropletIcon, DumbbellIcon, HeartIcon, InfoIcon, LeafIcon, PhoneIcon, ReceiptIcon, SproutIcon } from "@/components/icons";
+import FirstVisitOffer from "@/components/FirstVisitOffer";
+import NoticePopup from "@/components/NoticePopup";
+import CartPhoneOffer from "@/components/CartPhoneOffer";
+import RestaurantJsonLd from "@/components/RestaurantJsonLd";
+import { SITE_URL } from "./layout";
 
 export const dynamic = "force-dynamic";
 
 const DEFAULT_RESTAURANT: RestaurantInfo = {
-  name: "Sprout & Bowl",
+  name: "MR Green Bowls",
   phone: "",
   nameStyle: null,
   tagline: "Fresh food. Real ingredients.",
@@ -30,6 +35,23 @@ const DEFAULT_RESTAURANT: RestaurantInfo = {
   heroRotationMs: 5000,
   aboutUs: null,
   orderConfirmMessage: "We will call you shortly to confirm this order before we start cooking.",
+  // Mirrors the server's defaults. Only used if the settings call fails outright.
+  welcomePopupEnabled: true,
+  welcomePopupHeadline: "50% OFF",
+  welcomePopupSubtext: "on your first order",
+  welcomePopupBody: "Maximum ₹100 off — applied automatically at checkout.",
+  welcomePopupButtonLabel: "View menu",
+  noticePopupEnabled: false,
+  noticePopupHeadline: "",
+  noticePopupSubtext: "",
+  noticePopupBody: "",
+  noticePopupButtonLabel: "Got it",
+  // Mirrors the server's own fallback - the offer that was hard-coded before it became
+  // editable. Only reached if the settings call fails outright.
+  firstOrderDiscountEnabled: true,
+  firstOrderDiscountType: "PERCENT",
+  firstOrderDiscountValue: 50,
+  firstOrderDiscountMaxAmount: 100,
 };
 
 const FEATURE_STRIP = [
@@ -161,29 +183,55 @@ export default async function MenuPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 mt-6">
+        {/* One line at every width, including inside the app on a narrow phone. It used to be
+            flex-wrap, which dropped "Who we are" onto its own row and left the hero looking
+            unbalanced. Instead of wrapping, the pair tightens: smaller gap, padding and text on
+            small screens, growing at sm. whitespace-nowrap keeps each label itself intact -
+            "Who we" / "are" over two lines would be worse than either problem. */}
+        <div className="flex items-center gap-2 sm:gap-4 mt-6">
           <a
             href="#menu"
             // Transparent border so this matches the bordered "Who we are" beside it; without
             // it the two buttons differ by the 2px border and look misaligned.
-            className="shrink-0 flex items-center gap-1.5 rounded-full border border-transparent bg-sprout text-paper-raised font-semibold px-6 py-3 hover:bg-sprout-dark transition-colors"
+            className="shrink-0 whitespace-nowrap flex items-center gap-1.5 rounded-full border border-transparent bg-sprout text-paper-raised font-semibold text-sm sm:text-base px-4 sm:px-6 py-2.5 sm:py-3 hover:bg-sprout-dark transition-colors"
           >
             Order Now
-            <ChevronIcon className="h-4 w-4" />
+            <ChevronIcon className="h-4 w-4 shrink-0" />
           </a>
           {/* Only rendered once the kitchen has written something - a button leading to an empty
               page is worse than no button. The admin field says as much. */}
           {restaurant.aboutUs && restaurant.aboutUs.trim() && (
             <Link
               href="/about"
-              className="shrink-0 flex items-center gap-1.5 rounded-full border border-sprout text-sprout-dark font-semibold px-5 py-3 hover:bg-leaf-pale transition-colors"
+              className="shrink-0 whitespace-nowrap flex items-center gap-1.5 rounded-full border border-sprout text-sprout-dark font-semibold text-sm sm:text-base px-4 sm:px-5 py-2.5 sm:py-3 hover:bg-leaf-pale transition-colors"
             >
-              <InfoIcon className="h-4 w-4" />
+              <InfoIcon className="h-4 w-4 shrink-0" />
               Who we are
             </Link>
           )}
         </div>
       </section>
+
+      {/* Structured data for search engines. Renders no visible output; it states the
+          business name, phone and menu outright so a result can appear as a business rather
+          than a generic link. Fed from the same settings the page displays, so the number
+          Google reads cannot drift from the one customers tap. */}
+      <RestaurantJsonLd restaurant={restaurant} siteUrl={SITE_URL} />
+
+      {/* The standing notice, shown on every visit when the kitchen has one running. */}
+      <NoticePopup restaurant={restaurant} />
+
+      {/* First visit only: the welcome offer, with a button straight to the menu. Renders
+          nothing for anyone who has seen it or already ordered from this browser.
+          SUPPRESSED while a notice is running: two modals stacked on a phone is a mess, and
+          "we are closed today" matters more than a discount on an order that cannot be placed.
+          Not rendering it also leaves its once-only flag unset, so the welcome offer is still
+          waiting for the customer once the notice is switched off. */}
+      {!restaurant.noticePopupEnabled && <FirstVisitOffer restaurant={restaurant} />}
+
+      {/* Fires on the first add to the cart, not on load - see the component. Rendered here
+          because this is the page the Add buttons live on. */}
+      <CartPhoneOffer restaurant={restaurant} />
 
       {promoBanners.map((banner) => (
         <PromoBannerBar key={banner.id} message={banner.message} />

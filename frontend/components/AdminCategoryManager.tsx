@@ -5,6 +5,7 @@ import {
   createCategory,
   deleteCategory,
   getAdminCategories,
+  getAdminMenu,
   CategoryAdminPayload,
   updateCategory,
 } from "@/lib/api";
@@ -25,11 +26,35 @@ export default function AdminCategoryManager() {
   const [form, setForm] = useState<CategoryForm>(BLANK_FORM);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // Guards the arrows while a move is in flight. Each move is two writes plus a reload, and
+  // clicking again before that settles briefly renders the old and new lists together.
+  const [moving, setMoving] = useState(false);
 
+  /**
+   * Shows every category that actually appears on the menu, not just the ones with a Category
+   * row.
+   *
+   * <p>MenuItem.category is free text with no foreign key, so the two lists drift: a menu item
+   * can use a category nobody ever created a row for. Listing only the rows meant reordering
+   * appeared to do nothing for most of the menu, because the names did not match any item.
+   * Categories without a row are shown with a blurb-less placeholder and get a real row the
+   * moment they are moved or edited.
+   */
   async function load() {
     try {
-      const data = await getAdminCategories();
-      setCategories(data);
+      const [rows, menu] = await Promise.all([
+        getAdminCategories(),
+        getAdminMenu().catch(() => []),
+      ]);
+      const byName = new Map(rows.map((c) => [c.name, c]));
+      const onMenu = Array.from(new Set(menu.map((m) => m.category))).filter(Boolean);
+      const unrowed: Category[] = onMenu
+        .filter((n) => !byName.has(n))
+        // id 0 marks "no row yet" - handleMove and openEdit create one on demand.
+        .map((n) => ({ id: 0, name: n, description: null, sortOrder: Number.MAX_SAFE_INTEGER }));
+      setCategories(
+        [...rows, ...unrowed].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
+      );
       setError(null);
     } catch {
       setError("Couldn't load categories.");
@@ -79,6 +104,36 @@ export default function AdminCategoryManager() {
       setFormError(e instanceof Error ? e.message : "Couldn't save this category.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  /**
+   * Swaps a category with its neighbour. Two writes rather than a reorder endpoint, which keeps
+   * the API the same shape as the rest of the admin lists. Positions are written explicitly
+   * rather than swapping the stored values, because categories created before this feature all
+   * share sortOrder 0 - swapping 0 with 0 would look like nothing happened.
+   */
+  async function handleMove(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (moving || target < 0 || target >= categories.length) return;
+    setMoving(true);
+    const a = categories[index];
+    const b = categories[target];
+    try {
+      // A category that only exists as text on menu items has no row to update - create one,
+      // otherwise its position could never be saved.
+      const place = async (c: Category, position: number) => {
+        const payload = { name: c.name, description: c.description || "", sortOrder: position };
+        if (c.id === 0) await createCategory(payload);
+        else await updateCategory(c.id, payload);
+      };
+      await place(a, target);
+      await place(b, index);
+      await load();
+    } catch {
+      alert("Couldn't reorder the categories.");
+    } finally {
+      setMoving(false);
     }
   }
 
@@ -160,14 +215,32 @@ export default function AdminCategoryManager() {
       )}
 
       <div className="space-y-3">
-        {categories.map((category) => (
+        {categories.map((category, index) => (
           <div key={category.id} className="bg-paper-raised border border-line rounded-2xl p-4 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="font-semibold text-ink">{category.name}</p>
               {category.description && <p className="text-sm text-ink-soft mt-1">{category.description}</p>}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => handleMove(index, -1)}
+                disabled={moving || index === 0}
+                aria-label={`Move ${category.name} up`}
+                title="Move up"
+                className="rounded-full h-7 w-7 text-xs font-semibold border border-line text-ink-soft disabled:opacity-30"
+              >
+                &#8593;
+              </button>
+              <button
+                onClick={() => handleMove(index, 1)}
+                disabled={moving || index === categories.length - 1}
+                aria-label={`Move ${category.name} down`}
+                title="Move down"
+                className="rounded-full h-7 w-7 text-xs font-semibold border border-line text-ink-soft disabled:opacity-30"
+              >
+                &#8595;
+              </button>
               <button
                 onClick={() => openEdit(category)}
                 className="rounded-full px-3 py-1 text-xs font-semibold border border-line text-ink-soft"

@@ -21,6 +21,16 @@ public class Category {
     @Column(length = 500)
     private String description;
 
+    /**
+     * Display order on the customer menu, lowest first; ties fall back to name.
+     *
+     * <p>columnDefinition carries the default because this column is added to an
+     * already-populated table - a plain NOT NULL column cannot be, and Hibernate logs a warning
+     * and silently leaves it off instead (exactly what happened with orders.express_delivery).
+     */
+    @Column(nullable = false, columnDefinition = "integer default 0")
+    private int sortOrder = 0;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -29,4 +39,7 @@ public class Category {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public int getSortOrder() { return sortOrder; }
+    public void setSortOrder(int sortOrder) { this.sortOrder = sortOrder; }
 }

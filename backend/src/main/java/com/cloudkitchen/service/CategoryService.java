@@ -22,7 +22,7 @@ public class CategoryService {
 
     @Transactional(readOnly = true)
     public List<CategoryDto> getAllCategories() {
-        return categoryRepository.findAllByOrderByNameAsc().stream().map(this::toDto).toList();
+        return categoryRepository.findAllByOrderBySortOrderAscNameAsc().stream().map(this::toDto).toList();
     }
 
     @Transactional
@@ -54,7 +54,7 @@ public class CategoryService {
     }
 
     private void requireUniqueName(String name, Long excludingId) {
-        categoryRepository.findAllByOrderByNameAsc().stream()
+        categoryRepository.findAllByOrderBySortOrderAscNameAsc().stream()
                 .filter(c -> c.getName().equalsIgnoreCase(name) && (excludingId == null || !c.getId().equals(excludingId)))
                 .findFirst()
                 .ifPresent(c -> {
@@ -66,9 +66,15 @@ public class CategoryService {
         category.setName(request.getName().trim());
         String description = request.getDescription();
         category.setDescription(description == null || description.isBlank() ? null : description.trim());
+        // Null means "not sent" - the description form posts without it and must not reset the
+        // category to the top of the menu.
+        if (request.getSortOrder() != null) {
+            category.setSortOrder(request.getSortOrder());
+        }
     }
 
     private CategoryDto toDto(Category category) {
-        return new CategoryDto(category.getId(), category.getName(), category.getDescription());
+        return new CategoryDto(category.getId(), category.getName(), category.getDescription(),
+                category.getSortOrder());
     }
 }

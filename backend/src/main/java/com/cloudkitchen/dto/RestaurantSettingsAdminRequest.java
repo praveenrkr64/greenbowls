@@ -59,6 +59,28 @@ public class RestaurantSettingsAdminRequest {
     @Size(max = 500, message = "Confirmation message must be 500 characters or fewer")
     private String orderConfirmMessage;
 
+    private Boolean welcomePopupEnabled;
+    private String welcomePopupHeadline;
+    private String welcomePopupSubtext;
+    private String welcomePopupBody;
+    private String welcomePopupButtonLabel;
+
+    // All nullable and all treated as "not sent" when null, like every other field on this
+    // request: the admin screen posts several different forms at this one endpoint, and a form
+    // that does not carry the discount must not reset it.
+    private Integer nextDaySlotsThreshold;
+
+    private Boolean firstOrderDiscountEnabled;
+    private String firstOrderDiscountType;
+    private java.math.BigDecimal firstOrderDiscountValue;
+    private java.math.BigDecimal firstOrderDiscountMaxAmount;
+
+    private Boolean noticePopupEnabled;
+    private String noticePopupHeadline;
+    private String noticePopupSubtext;
+    private String noticePopupBody;
+    private String noticePopupButtonLabel;
+
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
 
@@ -124,4 +146,38 @@ public class RestaurantSettingsAdminRequest {
 
     public String getOrderConfirmMessage() { return orderConfirmMessage; }
     public void setOrderConfirmMessage(String orderConfirmMessage) { this.orderConfirmMessage = orderConfirmMessage; }
+
+    public Boolean getWelcomePopupEnabled() { return welcomePopupEnabled; }
+    public void setWelcomePopupEnabled(Boolean welcomePopupEnabled) { this.welcomePopupEnabled = welcomePopupEnabled; }
+    public String getWelcomePopupHeadline() { return welcomePopupHeadline; }
+    public void setWelcomePopupHeadline(String welcomePopupHeadline) { this.welcomePopupHeadline = welcomePopupHeadline; }
+    public String getWelcomePopupSubtext() { return welcomePopupSubtext; }
+    public void setWelcomePopupSubtext(String welcomePopupSubtext) { this.welcomePopupSubtext = welcomePopupSubtext; }
+    public String getWelcomePopupBody() { return welcomePopupBody; }
+    public void setWelcomePopupBody(String welcomePopupBody) { this.welcomePopupBody = welcomePopupBody; }
+    public String getWelcomePopupButtonLabel() { return welcomePopupButtonLabel; }
+    public void setWelcomePopupButtonLabel(String welcomePopupButtonLabel) { this.welcomePopupButtonLabel = welcomePopupButtonLabel; }
+
+    public Integer getNextDaySlotsThreshold() { return nextDaySlotsThreshold; }
+    public void setNextDaySlotsThreshold(Integer nextDaySlotsThreshold) { this.nextDaySlotsThreshold = nextDaySlotsThreshold; }
+
+    public Boolean getFirstOrderDiscountEnabled() { return firstOrderDiscountEnabled; }
+    public void setFirstOrderDiscountEnabled(Boolean firstOrderDiscountEnabled) { this.firstOrderDiscountEnabled = firstOrderDiscountEnabled; }
+    public String getFirstOrderDiscountType() { return firstOrderDiscountType; }
+    public void setFirstOrderDiscountType(String firstOrderDiscountType) { this.firstOrderDiscountType = firstOrderDiscountType; }
+    public java.math.BigDecimal getFirstOrderDiscountValue() { return firstOrderDiscountValue; }
+    public void setFirstOrderDiscountValue(java.math.BigDecimal firstOrderDiscountValue) { this.firstOrderDiscountValue = firstOrderDiscountValue; }
+    public java.math.BigDecimal getFirstOrderDiscountMaxAmount() { return firstOrderDiscountMaxAmount; }
+    public void setFirstOrderDiscountMaxAmount(java.math.BigDecimal firstOrderDiscountMaxAmount) { this.firstOrderDiscountMaxAmount = firstOrderDiscountMaxAmount; }
+
+    public Boolean getNoticePopupEnabled() { return noticePopupEnabled; }
+    public void setNoticePopupEnabled(Boolean noticePopupEnabled) { this.noticePopupEnabled = noticePopupEnabled; }
+    public String getNoticePopupHeadline() { return noticePopupHeadline; }
+    public void setNoticePopupHeadline(String noticePopupHeadline) { this.noticePopupHeadline = noticePopupHeadline; }
+    public String getNoticePopupSubtext() { return noticePopupSubtext; }
+    public void setNoticePopupSubtext(String noticePopupSubtext) { this.noticePopupSubtext = noticePopupSubtext; }
+    public String getNoticePopupBody() { return noticePopupBody; }
+    public void setNoticePopupBody(String noticePopupBody) { this.noticePopupBody = noticePopupBody; }
+    public String getNoticePopupButtonLabel() { return noticePopupButtonLabel; }
+    public void setNoticePopupButtonLabel(String noticePopupButtonLabel) { this.noticePopupButtonLabel = noticePopupButtonLabel; }
 }

@@ -42,10 +42,19 @@ public class PushSubscription {
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
-    // Set once a push has actually been delivered for this order, so a customer who has the
-    // page open on two devices is not told twice by two subscriptions. The "one notification
-    // per order" rule has to hold server-side too: localStorage only makes it true per browser.
+    // When the last push for this subscription actually went out. Informational now that the
+    // customer is told about every status, rather than the one-shot guard it used to be.
     private Instant notifiedAt;
+
+    // The status this subscription has already announced. The customer now follows the order
+    // through confirmed -> preparing -> on the way -> delivered, so "have we notified at all"
+    // is no longer the right question; "have we already announced THIS status" is. An admin who
+    // re-saves the same status, or two devices subscribed to one order, must not buzz twice.
+    //
+    // Nullable, with no default: Hibernate's ddl-auto=update cannot add a NOT NULL column to a
+    // table that already has rows, and existing subscriptions genuinely have no answer here.
+    @Column(length = 32)
+    private String lastNotifiedStatus;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -67,4 +76,7 @@ public class PushSubscription {
 
     public Instant getNotifiedAt() { return notifiedAt; }
     public void setNotifiedAt(Instant notifiedAt) { this.notifiedAt = notifiedAt; }
+
+    public String getLastNotifiedStatus() { return lastNotifiedStatus; }
+    public void setLastNotifiedStatus(String lastNotifiedStatus) { this.lastNotifiedStatus = lastNotifiedStatus; }
 }

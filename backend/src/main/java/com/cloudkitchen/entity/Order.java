@@ -3,6 +3,7 @@ package com.cloudkitchen.entity;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,6 +42,16 @@ public class Order {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "delivery_slot_id")
     private DeliverySlot deliverySlot;
+
+    // WHICH DAY the slot is for. A slot is a time of day that repeats, so the reference alone
+    // is ambiguous: an order placed at 22:00 for the 07:00 window is for TOMORROW, and without
+    // this the kitchen sees "07:00-07:30" and cannot tell it apart from one placed this morning.
+    //
+    // Nullable, because orders taken before this column existed genuinely have no answer -
+    // ddl-auto cannot add NOT NULL to a populated table, and guessing a date for old orders
+    // would be inventing data. Null reads as "the day it was placed", which is what those
+    // orders were.
+    private LocalDate deliveryDate;
 
     // Express ("20 minute") delivery, chosen instead of a slot rather than alongside one.
     //
@@ -140,6 +151,9 @@ public class Order {
 
     public DeliverySlot getDeliverySlot() { return deliverySlot; }
     public void setDeliverySlot(DeliverySlot deliverySlot) { this.deliverySlot = deliverySlot; }
+
+    public LocalDate getDeliveryDate() { return deliveryDate; }
+    public void setDeliveryDate(LocalDate deliveryDate) { this.deliveryDate = deliveryDate; }
 
     public boolean isExpressDelivery() { return expressDelivery; }
     public void setExpressDelivery(boolean expressDelivery) { this.expressDelivery = expressDelivery; }

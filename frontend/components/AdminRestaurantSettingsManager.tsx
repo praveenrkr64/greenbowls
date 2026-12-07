@@ -2,7 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { getAdminRestaurantInfo, updateRestaurantInfo } from "@/lib/api";
-import { parseInlineStyle } from "@/lib/format";
+import { parseInlineStyle, formatPrice } from "@/lib/format";
+import { defaultOfferCopy, describeFirstOrderDiscount, firstOrderDiscountFor } from "@/lib/discount";
+import type { FirstOrderDiscountType } from "@/lib/types";
+
+/** The basket the worked example below is priced against. Big enough that a percentage offer
+ *  meets its ceiling, which is the case admins most often get wrong. */
+const PREVIEW_BASKET = 400;
 
 export default function AdminRestaurantSettingsManager() {
   const [name, setName] = useState("");
@@ -20,6 +26,21 @@ export default function AdminRestaurantSettingsManager() {
   const [expressDeliveryMinutes, setExpressDeliveryMinutes] = useState(20);
   const [orderConfirmMessage, setOrderConfirmMessage] = useState("");
   const [aboutUs, setAboutUs] = useState("");
+  // The welcome offer itself - the money, as opposed to the popup below that advertises it.
+  const [firstOrderDiscountEnabled, setFirstOrderDiscountEnabled] = useState(true);
+  const [firstOrderDiscountType, setFirstOrderDiscountType] = useState<FirstOrderDiscountType>("PERCENT");
+  const [firstOrderDiscountValue, setFirstOrderDiscountValue] = useState<number | "">(50);
+  const [firstOrderDiscountMaxAmount, setFirstOrderDiscountMaxAmount] = useState<number | "">(100);
+  const [welcomePopupEnabled, setWelcomePopupEnabled] = useState(true);
+  const [welcomePopupHeadline, setWelcomePopupHeadline] = useState("");
+  const [welcomePopupSubtext, setWelcomePopupSubtext] = useState("");
+  const [welcomePopupBody, setWelcomePopupBody] = useState("");
+  const [welcomePopupButtonLabel, setWelcomePopupButtonLabel] = useState("");
+  const [noticePopupEnabled, setNoticePopupEnabled] = useState(false);
+  const [noticePopupHeadline, setNoticePopupHeadline] = useState("");
+  const [noticePopupSubtext, setNoticePopupSubtext] = useState("");
+  const [noticePopupBody, setNoticePopupBody] = useState("");
+  const [noticePopupButtonLabel, setNoticePopupButtonLabel] = useState("");
   const [mailHost, setMailHost] = useState("");
   const [mailPort, setMailPort] = useState<number | "">("");
   const [mailUsername, setMailUsername] = useState("");
@@ -50,6 +71,20 @@ export default function AdminRestaurantSettingsManager() {
         setExpressDeliveryMinutes(info.expressDeliveryMinutes || 20);
         setOrderConfirmMessage(info.orderConfirmMessage || "");
         setAboutUs(info.aboutUs || "");
+        setFirstOrderDiscountEnabled(info.firstOrderDiscountEnabled);
+        setFirstOrderDiscountType(info.firstOrderDiscountType);
+        setFirstOrderDiscountValue(info.firstOrderDiscountValue);
+        setFirstOrderDiscountMaxAmount(info.firstOrderDiscountMaxAmount ?? "");
+        setWelcomePopupEnabled(info.welcomePopupEnabled);
+        setWelcomePopupHeadline(info.welcomePopupHeadline || "");
+        setWelcomePopupSubtext(info.welcomePopupSubtext || "");
+        setWelcomePopupBody(info.welcomePopupBody || "");
+        setWelcomePopupButtonLabel(info.welcomePopupButtonLabel || "");
+        setNoticePopupEnabled(info.noticePopupEnabled);
+        setNoticePopupHeadline(info.noticePopupHeadline || "");
+        setNoticePopupSubtext(info.noticePopupSubtext || "");
+        setNoticePopupBody(info.noticePopupBody || "");
+        setNoticePopupButtonLabel(info.noticePopupButtonLabel || "");
         setMailHost(info.mailHost || "");
         setMailPort(info.mailPort ?? "");
         setMailUsername(info.mailUsername || "");
@@ -60,9 +95,51 @@ export default function AdminRestaurantSettingsManager() {
       .finally(() => setLoading(false));
   }, []);
 
+  // The offer as currently typed, not as currently saved - so the example below reacts while
+  // the admin is still deciding.
+  const previewOffer = {
+    firstOrderDiscountEnabled,
+    firstOrderDiscountType,
+    firstOrderDiscountValue: Number(firstOrderDiscountValue) || 0,
+    firstOrderDiscountMaxAmount:
+      firstOrderDiscountType === "FLAT" || firstOrderDiscountMaxAmount === ""
+        ? null
+        : Number(firstOrderDiscountMaxAmount),
+  };
+
+  // What the popup would say if it described the offer currently typed above. The popup
+  // fields are free text, so they can outlive the offer they were written for - this is how
+  // the screen notices and offers to fix it.
+  const suggestedCopy = defaultOfferCopy(previewOffer);
+  const popupContradictsOffer =
+    welcomePopupEnabled &&
+    (welcomePopupHeadline.trim() !== "" || welcomePopupBody.trim() !== "") &&
+    (welcomePopupHeadline.trim() !== suggestedCopy.headline ||
+      welcomePopupBody.trim() !== suggestedCopy.body);
+
+  // Headline and details on one line each, for the before/after the warning shows.
+  const popupLineNow = [welcomePopupHeadline.trim(), welcomePopupBody.trim()]
+    .filter(Boolean)
+    .join(" · ");
+  const popupLineSuggested = [suggestedCopy.headline, suggestedCopy.body]
+    .filter(Boolean)
+    .join(" · ");
+
+  function applySuggestedCopy() {
+    setWelcomePopupHeadline(suggestedCopy.headline);
+    setWelcomePopupSubtext(suggestedCopy.subtext);
+    setWelcomePopupBody(suggestedCopy.body);
+  }
+
   async function handleSave() {
     if (!name.trim() || !phone.trim()) {
       setError("Name and phone number are required.");
+      return;
+    }
+    // A zero discount is not a smaller offer, it is no offer, and the server would read it as
+    // "unset" and quietly restore the built-in 50%. Switching it off is the way to say that.
+    if (firstOrderDiscountEnabled && !(Number(firstOrderDiscountValue) > 0)) {
+      setError("Enter a first-order discount greater than zero, or switch the offer off.");
       return;
     }
     setSaving(true);
@@ -85,6 +162,24 @@ export default function AdminRestaurantSettingsManager() {
         expressDeliveryMinutes,
         orderConfirmMessage: orderConfirmMessage.trim(),
         aboutUs: aboutUs.trim(),
+        firstOrderDiscountEnabled,
+        firstOrderDiscountType,
+        firstOrderDiscountValue: Number(firstOrderDiscountValue) || 0,
+        // A flat amount is its own ceiling, so any cap left over from a previous percentage
+        // offer is cleared rather than kept lying around to reappear later. Zero is the
+        // server's "no ceiling".
+        firstOrderDiscountMaxAmount:
+          firstOrderDiscountType === "FLAT" ? 0 : Number(firstOrderDiscountMaxAmount) || 0,
+        welcomePopupEnabled,
+        welcomePopupHeadline: welcomePopupHeadline.trim(),
+        welcomePopupSubtext: welcomePopupSubtext.trim(),
+        welcomePopupBody: welcomePopupBody.trim(),
+        welcomePopupButtonLabel: welcomePopupButtonLabel.trim(),
+        noticePopupEnabled,
+        noticePopupHeadline: noticePopupHeadline.trim(),
+        noticePopupSubtext: noticePopupSubtext.trim(),
+        noticePopupBody: noticePopupBody.trim(),
+        noticePopupButtonLabel: noticePopupButtonLabel.trim(),
         mailHost: mailHost.trim(),
         mailPort: mailPort === "" ? null : Number(mailPort),
         mailUsername: mailUsername.trim(),
@@ -107,6 +202,20 @@ export default function AdminRestaurantSettingsManager() {
       setExpressDeliveryMinutes(updated.expressDeliveryMinutes || 20);
       setOrderConfirmMessage(updated.orderConfirmMessage || "");
       setAboutUs(updated.aboutUs || "");
+      setFirstOrderDiscountEnabled(updated.firstOrderDiscountEnabled);
+      setFirstOrderDiscountType(updated.firstOrderDiscountType);
+      setFirstOrderDiscountValue(updated.firstOrderDiscountValue);
+      setFirstOrderDiscountMaxAmount(updated.firstOrderDiscountMaxAmount ?? "");
+      setWelcomePopupEnabled(updated.welcomePopupEnabled);
+      setWelcomePopupHeadline(updated.welcomePopupHeadline || "");
+      setWelcomePopupSubtext(updated.welcomePopupSubtext || "");
+      setWelcomePopupBody(updated.welcomePopupBody || "");
+      setWelcomePopupButtonLabel(updated.welcomePopupButtonLabel || "");
+      setNoticePopupEnabled(updated.noticePopupEnabled);
+      setNoticePopupHeadline(updated.noticePopupHeadline || "");
+      setNoticePopupSubtext(updated.noticePopupSubtext || "");
+      setNoticePopupBody(updated.noticePopupBody || "");
+      setNoticePopupButtonLabel(updated.noticePopupButtonLabel || "");
       setMailPasswordSet(updated.mailPasswordSet);
       setMailPassword("");
       setSaved(true);
@@ -381,6 +490,284 @@ export default function AdminRestaurantSettingsManager() {
           className="mt-1 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"
         />
       </label>
+
+      {/* The always-on notice. Its own box, and placed after the welcome popup because turning
+          this on SUPPRESSES that one - worth seeing them next to each other. */}
+      <div className="rounded-lg border border-turmeric-dark/40 bg-turmeric/10 p-3 space-y-3">
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={noticePopupEnabled}
+            onChange={(e) => setNoticePopupEnabled(e.target.checked)}
+            className="accent-sprout"
+          />
+          Show a notice to <span className="font-semibold">every</span> visitor, every visit
+        </label>
+        <p className="text-xs text-ink-soft">
+          For a running offer or &ldquo;closed today&rdquo;. Unlike the first-order popup, this
+          appears on every visit until you switch it off. While it is on, the first-order popup
+          is hidden so customers never get two popups at once.
+        </p>
+
+        <label className="text-xs text-ink-soft block">
+          Headline <span className="text-clay">(required &mdash; the notice stays hidden if this is blank)</span>
+          <input
+            maxLength={100}
+            value={noticePopupHeadline}
+            onChange={(e) => setNoticePopupHeadline(e.target.value)}
+            placeholder="Closed today"
+            disabled={!noticePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <label className="text-xs text-ink-soft block">
+          Sub-heading (optional)
+          <input
+            maxLength={200}
+            value={noticePopupSubtext}
+            onChange={(e) => setNoticePopupSubtext(e.target.value)}
+            placeholder="Back tomorrow at 7 AM"
+            disabled={!noticePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <label className="text-xs text-ink-soft block">
+          Details (optional)
+          <textarea
+            rows={2}
+            maxLength={400}
+            value={noticePopupBody}
+            onChange={(e) => setNoticePopupBody(e.target.value)}
+            placeholder="We are closed for Diwali and will be back on Monday."
+            disabled={!noticePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <label className="text-xs text-ink-soft block">
+          Button label
+          <input
+            maxLength={60}
+            value={noticePopupButtonLabel}
+            onChange={(e) => setNoticePopupButtonLabel(e.target.value)}
+            placeholder="Got it"
+            disabled={!noticePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <p className="text-xs text-clay">
+          This only shows a message. It does not stop customers ordering &mdash; to actually
+          close the kitchen, turn off the delivery slots.
+        </p>
+      </div>
+
+      {/* The welcome offer itself. Deliberately sits directly above the popup that advertises
+          it, because the two are read together and the most common mistake is changing one and
+          forgetting the other. */}
+      <div className="rounded-lg border border-line bg-paper p-3 space-y-3">
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={firstOrderDiscountEnabled}
+            onChange={(e) => setFirstOrderDiscountEnabled(e.target.checked)}
+            className="accent-sprout"
+          />
+          Give a discount on a customer&rsquo;s first order
+        </label>
+        <p className="text-xs text-ink-soft">
+          Applied automatically to the first order from a phone number, ever. A coupon is used
+          instead when it saves the customer more &mdash; the two never stack.
+        </p>
+
+        <div className="flex flex-wrap gap-2">
+          {/* Radios rather than a dropdown: there are only two, and which one is active changes
+              which field below is relevant, so both options stay visible. */}
+          {(["PERCENT", "FLAT"] as const).map((type) => (
+            <label
+              key={type}
+              className={`flex-1 min-w-[130px] flex items-center gap-2 rounded-lg border px-3 py-2 text-sm cursor-pointer transition-colors ${
+                firstOrderDiscountType === type
+                  ? "border-sprout bg-leaf-pale text-ink"
+                  : "border-line bg-paper-raised text-ink-soft"
+              } ${firstOrderDiscountEnabled ? "" : "opacity-50 cursor-not-allowed"}`}
+            >
+              <input
+                type="radio"
+                name="firstOrderDiscountType"
+                value={type}
+                checked={firstOrderDiscountType === type}
+                disabled={!firstOrderDiscountEnabled}
+                onChange={() => setFirstOrderDiscountType(type)}
+                className="accent-sprout shrink-0"
+              />
+              {type === "PERCENT" ? "Percentage off" : "Flat amount off"}
+            </label>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          <label className="text-xs text-ink-soft block flex-1 min-w-[130px]">
+            {firstOrderDiscountType === "FLAT" ? "Amount off (\u20b9)" : "Percentage off (%)"}
+            <input
+              type="number"
+              min={0}
+              step="1"
+              value={firstOrderDiscountValue}
+              onChange={(e) =>
+                setFirstOrderDiscountValue(e.target.value === "" ? "" : Number(e.target.value))
+              }
+              disabled={!firstOrderDiscountEnabled}
+              className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+            />
+          </label>
+
+          {/* Only for percentages. A flat amount already is the ceiling, and showing a second
+              one would just be a confusing way to set the same thing twice. */}
+          {firstOrderDiscountType === "PERCENT" && (
+            <label className="text-xs text-ink-soft block flex-1 min-w-[130px]">
+              Maximum off (&#8377;)
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={firstOrderDiscountMaxAmount}
+                onChange={(e) =>
+                  setFirstOrderDiscountMaxAmount(e.target.value === "" ? "" : Number(e.target.value))
+                }
+                placeholder="No limit"
+                disabled={!firstOrderDiscountEnabled}
+                className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+              />
+            </label>
+          )}
+        </div>
+
+        {/* A worked example, because "50% up to 100" and "flat 50" are easy to mix up in the
+            abstract and obvious the moment you see them against a real basket. Computed with
+            the same function checkout uses. */}
+        {firstOrderDiscountEnabled && Number(firstOrderDiscountValue) > 0 && (
+          <p className="text-xs text-sprout-dark bg-leaf-pale border border-sprout/30 rounded-lg px-3 py-2">
+            {describeFirstOrderDiscount(previewOffer)}. On a {formatPrice(PREVIEW_BASKET)} first
+            order the customer saves{" "}
+            <span className="font-semibold">
+              {formatPrice(firstOrderDiscountFor(previewOffer, PREVIEW_BASKET))}
+            </span>{" "}
+            and pays{" "}
+            <span className="font-semibold">
+              {formatPrice(PREVIEW_BASKET - firstOrderDiscountFor(previewOffer, PREVIEW_BASKET))}
+            </span>
+            .
+          </p>
+        )}
+        {!firstOrderDiscountEnabled && (
+          <p className="text-xs text-clay">
+            Switched off &mdash; first-time customers pay full price, and the offer popup below
+            will not advertise a discount unless you word one yourself.
+          </p>
+        )}
+
+        {/* The popup below is free text, so it keeps saying whatever it last said. Changing
+            the offer without changing the wording is how a site ends up advertising 50% while
+            charging a flat rate, so the screen says so here rather than letting it ship. */}
+        {popupContradictsOffer && (
+          <div className="rounded-lg border border-turmeric-dark bg-turmeric/20 px-3 py-2 space-y-2">
+            <p className="text-xs text-ink">
+              The offer popup below does not match this offer &mdash; customers would be promised
+              one thing and charged another.
+            </p>
+            {/* Both versions, in full. Quoting only the headline was misleading when the
+                headline already agreed and it was the details line that had gone stale: the
+                button then appeared to rewrite a string into itself. */}
+            <p className="text-xs text-ink-soft">
+              Now: <span className="text-ink">{popupLineNow || "—"}</span>
+              <br />
+              Should read: <span className="text-ink font-semibold">{popupLineSuggested}</span>
+            </p>
+            <button
+              type="button"
+              onClick={applySuggestedCopy}
+              className="rounded-lg bg-ink text-paper-raised text-xs font-semibold px-3 py-1.5 hover:bg-ink/90 transition-colors"
+            >
+              Reword the popup to match
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* The welcome popup a first-time visitor sees. Grouped in its own box because these
+          fields only matter together, and the toggle governs all of them. */}
+      <div className="rounded-lg border border-line bg-paper p-3 space-y-3">
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={welcomePopupEnabled}
+            onChange={(e) => setWelcomePopupEnabled(e.target.checked)}
+            className="accent-sprout"
+          />
+          Show the first-order offer popup to new visitors
+        </label>
+        <p className="text-xs text-ink-soft">
+          Appears once per visitor, and never to someone who has already ordered from that
+          browser. Leave a field blank to use the default wording.
+        </p>
+
+        <label className="text-xs text-ink-soft block">
+          Headline
+          <input
+            maxLength={100}
+            value={welcomePopupHeadline}
+            onChange={(e) => setWelcomePopupHeadline(e.target.value)}
+            placeholder="50% OFF"
+            disabled={!welcomePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <label className="text-xs text-ink-soft block">
+          Sub-heading
+          <input
+            maxLength={200}
+            value={welcomePopupSubtext}
+            onChange={(e) => setWelcomePopupSubtext(e.target.value)}
+            placeholder="on your first order"
+            disabled={!welcomePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <label className="text-xs text-ink-soft block">
+          Details line
+          <textarea
+            rows={2}
+            maxLength={400}
+            value={welcomePopupBody}
+            onChange={(e) => setWelcomePopupBody(e.target.value)}
+            placeholder="Maximum ₹100 off — applied automatically at checkout."
+            disabled={!welcomePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <label className="text-xs text-ink-soft block">
+          Button label
+          <input
+            maxLength={60}
+            value={welcomePopupButtonLabel}
+            onChange={(e) => setWelcomePopupButtonLabel(e.target.value)}
+            placeholder="View menu"
+            disabled={!welcomePopupEnabled}
+            className="mt-1 w-full rounded-lg border border-line bg-paper-raised px-3 py-2 text-sm text-ink disabled:opacity-50"
+          />
+        </label>
+
+        <p className="text-xs text-ink-soft">
+          Wording only. The discount itself is set in the box above &mdash; leave a field here
+          blank and it describes that offer automatically, so the two cannot drift apart.
+        </p>
+      </div>
 
       <div className="rounded-lg border border-line bg-paper p-3 space-y-2">
         <label className="flex items-center gap-2 text-sm text-ink">

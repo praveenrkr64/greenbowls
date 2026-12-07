@@ -28,6 +28,8 @@ export interface Category {
   id: number;
   name: string;
   description: string | null;
+  /** Display order on the customer menu, lowest first. */
+  sortOrder: number;
 }
 
 export interface Community {
@@ -108,6 +110,10 @@ export interface OrderItemResponse {
 export interface DeliverySlot {
   id: number;
   label: string;
+  // "2026-10-29" - the day this window is being offered for. The server offers one day at a
+  // time: today while today can still be cooked for, otherwise tomorrow. Every slot in a
+  // response therefore carries the same date.
+  deliveryDate: string;
   startTime: string;   // "12:00:00" from java.time.LocalTime
   endTime: string;
   available: boolean;
@@ -167,12 +173,44 @@ export interface RestaurantInfo {
   aboutUs: string | null;
   // Shown in the confirm-order dialog, above the total.
   orderConfirmMessage: string;
+  /** The first-visit welcome popup, all editable from admin. */
+  welcomePopupEnabled: boolean;
+  welcomePopupHeadline: string;
+  welcomePopupSubtext: string;
+  welcomePopupBody: string;
+  welcomePopupButtonLabel: string;
+  /** A standing notice shown on every visit (promo or "closed today"). Off unless enabled. */
+  noticePopupEnabled: boolean;
+  noticePopupHeadline: string;
+  noticePopupSubtext: string;
+  noticePopupBody: string;
+  noticePopupButtonLabel: string;
+  /**
+   * The welcome offer actually granted on a first order, as the kitchen has configured it.
+   * Public because checkout previews the saving before any order exists - the preview has to
+   * be computed from the same numbers the server will use, or it is just a confident wrong
+   * figure.
+   */
+  firstOrderDiscountEnabled: boolean;
+  firstOrderDiscountType: FirstOrderDiscountType;
+  /** 50 means "50%" when the type is PERCENT, and "₹50" when it is FLAT. */
+  firstOrderDiscountValue: number;
+  /** The ceiling on a percentage offer. Null means no ceiling, and always null for FLAT. */
+  firstOrderDiscountMaxAmount: number | null;
 }
+
+/** A percentage of the basket, or a fixed rupee amount. */
+export type FirstOrderDiscountType = "PERCENT" | "FLAT";
 
 // Admin view of restaurant settings - identical to RestaurantInfo plus adminEmail,
 // which the public /api/restaurant-info never returns.
 export interface RestaurantSettingsAdmin extends RestaurantInfo {
   adminEmail: string | null;
+  /**
+   * Show tomorrow's delivery windows once today is down to this many or fewer. 0 means only
+   * once today is completely closed. Admin-only - customers see the result, not the rule.
+   */
+  nextDaySlotsThreshold: number;
   // SMTP, editable from the admin panel. The password is never returned - only whether one is set.
   mailHost: string | null;
   mailPort: number | null;
@@ -254,6 +292,9 @@ export interface OrderResponse {
   // null for express orders and for orders placed before slots existed.
   deliverySlotLabel: string | null;
   deliverySlotWindow: string | null;
+  // "2026-10-29". Null on express orders and on orders placed before slots could roll over to
+  // the next day - those were all same-day.
+  deliveryDate: string | null;
   expressDelivery: boolean;
   items: OrderItemResponse[];
 }
@@ -322,4 +363,23 @@ export interface CouponValidationResult {
   description: string | null;
   discountAmount: number | null;
   reason: string | null;
+}
+
+/**
+ * Site traffic for a date range.
+ *
+ * <p>Counts BROWSERS, not people: a visitor is a random id the browser keeps for itself, so
+ * nobody is identified and clearing site data makes a visitor look new. ordersPlaced comes from
+ * the orders table, not from tracking, and is there for context next to the rest.
+ */
+export interface AnalyticsSummary {
+  from: string;
+  to: string;
+  uniqueVisitors: number;
+  pageViews: number;
+  addToCartEvents: number;
+  visitorsWhoAddedToCart: number;
+  ordersPlaced: number;
+  topAddedItems: { name: string; count: number }[];
+  visitorsPerDay: { day: string; uniqueVisitors: number }[];
 }

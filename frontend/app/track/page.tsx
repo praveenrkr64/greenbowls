@@ -57,17 +57,23 @@ export default function TrackOrdersPage() {
       </header>
 
       <form onSubmit={handleLookup} className="flex gap-2 mb-6">
+        {/* min-w-0 is what keeps the button on screen. A flex item defaults to min-width:auto,
+            and an <input> carries an intrinsic width from its size attribute (~197px here), so
+            flex-1 alone could GROW the input but never shrink it below that. On a 320px phone
+            the row then measured 340px and pushed the button off the right edge. min-w-0 lets
+            it shrink to whatever is left; w-full stops it reporting that intrinsic width as a
+            preferred size in the first place. */}
         <input
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
           placeholder="Phone number"
           inputMode="tel"
-          className="flex-1 rounded-lg border border-line bg-paper-raised px-3 py-2.5 text-sm text-ink"
+          className="flex-1 min-w-0 w-full rounded-lg border border-line bg-paper-raised px-3 py-2.5 text-sm text-ink"
         />
         <button
           type="submit"
           disabled={loading}
-          className="rounded-full bg-sprout text-paper-raised font-semibold px-5 py-2.5 text-sm disabled:opacity-50 shrink-0"
+          className="rounded-full bg-sprout text-paper-raised font-semibold px-4 sm:px-5 py-2.5 text-sm disabled:opacity-50 shrink-0 whitespace-nowrap"
         >
           {loading ? "Looking up..." : "Find orders"}
         </button>

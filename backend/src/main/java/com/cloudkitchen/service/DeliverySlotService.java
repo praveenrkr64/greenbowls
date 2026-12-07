@@ -12,9 +12,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 
 @Service
@@ -26,34 +26,97 @@ public class DeliverySlotService {
     // tomorrow's capacity because UTC has already rolled over.
     private static final ZoneId KITCHEN_ZONE = ZoneId.of("Asia/Kolkata");
 
+    // The kitchen needs this long to cook and get out of the door, so a slot is only offered
+    // while its START is still at least this far away. Ordering at 07:15 cannot take the 07:30
+    // window; the next one it can take is 08:00.
+    private static final int PREP_LEAD_MINUTES = 30;
+
     private final DeliverySlotRepository slotRepository;
     private final OrderRepository orderRepository;
+    private final RestaurantSettingsService restaurantSettingsService;
 
-    public DeliverySlotService(DeliverySlotRepository slotRepository, OrderRepository orderRepository) {
+    public DeliverySlotService(DeliverySlotRepository slotRepository, OrderRepository orderRepository,
+                               RestaurantSettingsService restaurantSettingsService) {
         this.slotRepository = slotRepository;
         this.orderRepository = orderRepository;
+        this.restaurantSettingsService = restaurantSettingsService;
     }
 
     /**
-     * What the customer can pick. Inactive slots are omitted entirely.
+     * What the customer can pick, each entry carrying the day it is for.
      *
-     * <p>Availability is deliberately NOT a function of the clock. A slot the admin has enabled
-     * is offered, whatever the time of day -- the kitchen decides what it can serve, and a slot
-     * whose window has passed may still be a perfectly good choice for tomorrow, or for a
-     * kitchen that works to its own schedule. The only thing that can take a slot away is the
-     * admin disabling it, or its capacity being used up.
+     * <p>Today's remaining windows, and tomorrow's as well once today is down to two or fewer.
+     * A couple of late windows is barely a choice - the customer who can make neither would
+     * simply leave. Showing tomorrow beside them turns a lost order into one placed a day
+     * ahead.
+     *
+     * <p>Once today has nothing left at all this naturally becomes tomorrow's list on its own,
+     * which is the late-evening case: at 22:00 there is no "today" left to show.
+     *
+     * <p>Every entry carries its {@code deliveryDate}, because the windows repeat daily and
+     * "07:00 - 07:30" alone cannot say which morning it means. When both days are on offer the
+     * SAME slot id appears twice, once per day - so an id no longer identifies a choice, and
+     * callers must carry the date with it.
      */
     @Transactional(readOnly = true)
     public List<DeliverySlotDto> getSelectableSlots() {
-        return slotRepository.findByActiveTrueOrderBySortOrderAscStartTimeAsc().stream()
-                .map(this::toCustomerDto)
-                .toList();
+        return offeredSlots().stream().map(this::toCustomerDto).toList();
     }
 
-    private DeliverySlotDto toCustomerDto(DeliverySlot slot) {
-        boolean soldOut = isFull(slot);
-        return new DeliverySlotDto(slot.getId(), slot.getLabel(), slot.getStartTime(),
-                slot.getEndTime(), !soldOut, soldOut, soldOut ? "Fully booked" : null);
+    /** A slot offered for a particular day. */
+    public record SlotOnDay(DeliverySlot slot, LocalDate date) {}
+
+    /**
+     * The one place that decides what is on offer, used both to build the checkout list and to
+     * validate the submitted choice. Two separate rules would drift, and the way they drift is
+     * a customer being shown a window the submit path then rejects.
+     *
+     * <p>Sold-out windows stay in the list for whichever day is shown - a customer whose usual
+     * slot has filled needs to see that it filled, not a silently shorter list. They just do
+     * not count towards "is there a real choice here", which is about what can be ordered.
+     */
+    private List<SlotOnDay> offeredSlots() {
+        ZonedDateTime readyAt = ZonedDateTime.now(KITCHEN_ZONE).plusMinutes(PREP_LEAD_MINUTES);
+        List<DeliverySlot> active = slotRepository.findByActiveTrueOrderBySortOrderAscStartTimeAsc();
+        LocalDate today = LocalDate.now(KITCHEN_ZONE);
+
+        List<DeliverySlot> todays = active.stream()
+                .filter(slot -> startsOnOrAfter(slot, today, readyAt))
+                .toList();
+        long openToday = todays.stream().filter(slot -> !isFull(slot, today)).count();
+
+        List<SlotOnDay> offered = new java.util.ArrayList<>(
+                todays.stream().map(slot -> new SlotOnDay(slot, today)).toList());
+
+        // Read per request, not cached: the kitchen can change this mid-evening, and the next
+        // customer to load checkout should get the new rule rather than the one in force when
+        // the server started.
+        if (openToday <= restaurantSettingsService.getNextDaySlotsThreshold()) {
+            LocalDate tomorrow = today.plusDays(1);
+            active.stream()
+                    .filter(slot -> startsOnOrAfter(slot, tomorrow, readyAt))
+                    .forEach(slot -> offered.add(new SlotOnDay(slot, tomorrow)));
+        }
+        return offered;
+    }
+
+    /**
+     * Whether this slot's start on the given day is still far enough away to cook for.
+     *
+     * <p>Compared as full zoned timestamps rather than LocalTime. At 23:50 the cutoff is 00:20
+     * the NEXT day; as bare times 00:20 sorts before every slot in the list and would quietly
+     * re-open the whole day, so the date has to be part of the comparison.
+     */
+    private boolean startsOnOrAfter(DeliverySlot slot, LocalDate date, ZonedDateTime readyAt) {
+        ZonedDateTime slotStart = slot.getStartTime().atDate(date).atZone(KITCHEN_ZONE);
+        return !slotStart.isBefore(readyAt);
+    }
+
+    private DeliverySlotDto toCustomerDto(SlotOnDay offered) {
+        boolean soldOut = isFull(offered.slot(), offered.date());
+        return new DeliverySlotDto(offered.slot().getId(), offered.slot().getLabel(), offered.date(),
+                offered.slot().getStartTime(), offered.slot().getEndTime(),
+                !soldOut, soldOut, soldOut ? "Fully booked" : null);
     }
 
     @Transactional(readOnly = true)
@@ -61,44 +124,75 @@ public class DeliverySlotService {
         return slotRepository.findAllByOrderBySortOrderAscStartTimeAsc().stream()
                 .map(slot -> new DeliverySlotAdminDto(slot.getId(), slot.getLabel(),
                         slot.getStartTime(), slot.getEndTime(), slot.getMaxOrders(),
-                        ordersToday(slot.getId()), slot.isActive(), slot.getSortOrder()))
+                        ordersOn(slot.getId(), LocalDate.now(KITCHEN_ZONE)), slot.isActive(), slot.getSortOrder()))
                 .toList();
     }
 
+    /** A slot together with the day it was accepted for. */
+    public record SelectedSlot(DeliverySlot slot, LocalDate deliveryDate) {}
+
     /**
-     * Checks a slot is a legitimate choice, and returns it. Called when an order is placed,
-     * NOT when the checkout page is rendered -- a slot can fill in between the two, and
-     * validating only at render time would let the last two customers both take the last
-     * place.
+     * Checks a slot is a legitimate choice, and returns it with the day it is for. Called when
+     * an order is placed, NOT when the checkout page is rendered -- a slot can fill in between
+     * the two, and validating only at render time would let the last two customers both take
+     * the last place.
+     *
+     * <p>Validated against the same list the checkout page was built from, so anything the
+     * page could not have shown is refused whatever else is true of it.
+     *
+     * @param intendedDate the day the customer's page was offering it for. Required in
+     *                     practice now that both days can be on offer at once: the same slot
+     *                     id then means two different deliveries, and only the date separates
+     *                     them. Null comes from a client too old to send one, and is read as
+     *                     the EARLIEST day that slot is offered for - the sooner delivery,
+     *                     which is the one such a client was showing.
      */
     @Transactional(readOnly = true)
-    public DeliverySlot requireSelectable(Long slotId) {
-        DeliverySlot slot = slotRepository.findById(slotId).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.BAD_REQUEST, "That delivery slot no longer exists"));
-        if (!slot.isActive()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "That delivery slot is no longer available");
+    public SelectedSlot requireSelectable(Long slotId, LocalDate intendedDate) {
+        List<SlotOnDay> offered = offeredSlots();
+
+        SlotOnDay match = offered.stream()
+                .filter(o -> o.slot().getId().equals(slotId))
+                .filter(o -> intendedDate == null || intendedDate.equals(o.date()))
+                .findFirst()
+                .orElse(null);
+
+        if (match == null) {
+            // Distinguish the two reasons, because they ask the customer to do different
+            // things: a slot that still exists but is no longer offered means "pick again",
+            // while one that has been deleted outright means the page itself is stale.
+            if (!slotRepository.existsById(slotId)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "That delivery slot no longer exists");
+            }
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    intendedDate != null
+                            ? "Delivery times have moved on since this page loaded. Please pick again."
+                            : "That delivery time has passed. Please pick another.");
         }
-        if (isFull(slot)) {
+        if (isFull(match.slot(), match.date())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "That delivery slot has just filled up. Please pick another.");
         }
-        return slot;
+        return new SelectedSlot(match.slot(), match.date());
     }
 
-    private boolean isFull(DeliverySlot slot) {
-        return !slot.isUnlimited() && ordersToday(slot.getId()) >= slot.getMaxOrders();
+    private boolean isFull(DeliverySlot slot, LocalDate date) {
+        return !slot.isUnlimited() && ordersOn(slot.getId(), date) >= slot.getMaxOrders();
     }
 
-    /** Orders placed against this slot during the kitchen's current day, cancellations excluded. */
-    private long ordersToday(Long slotId) {
-        LocalDate today = LocalDate.now(KITCHEN_ZONE);
-        Instant from = today.atStartOfDay(KITCHEN_ZONE).toInstant();
-        Instant to = today.plusDays(1).atStartOfDay(KITCHEN_ZONE).toInstant();
+    /**
+     * Orders this slot holds for the given delivery day, cancellations excluded.
+     *
+     * <p>Counted on the DELIVERY day, not the day the order was placed. The two parted company
+     * the moment a 22:00 customer could book tomorrow's 07:00 window: charging that order to
+     * tonight would leave tomorrow's 07:00 free to fill a second time over.
+     */
+    private long ordersOn(Long slotId, LocalDate date) {
         // Cancelled orders free their place back up -- otherwise a slot stays "full" all day
         // because of an order nobody is cooking.
-        return orderRepository.countByDeliverySlotIdAndCreatedAtBetweenAndStatusNot(
-                slotId, from, to, OrderStatus.CANCELLED);
+        return orderRepository.countByDeliverySlotIdAndDeliveryDateAndStatusNot(
+                slotId, date, OrderStatus.CANCELLED);
     }
 
     @Transactional
@@ -121,9 +215,16 @@ public class DeliverySlotService {
         if (!slotRepository.existsById(id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Delivery slot not found");
         }
-        // Orders keep their slot reference via ON DELETE SET NULL semantics at the JPA level:
-        // Order.deliverySlot is optional, so a past order whose slot was later removed simply
-        // shows no slot rather than blocking the delete or vanishing itself.
+        // The orders.delivery_slot_id foreign key has no ON DELETE action, so a slot any order
+        // has ever used CANNOT be deleted - the database refuses it. Said plainly here, because
+        // letting it through produced a 500 and a stack trace where the admin wanted an answer.
+        // Deactivating is the real operation: the slot stops being offered and its past orders
+        // keep their delivery time.
+        if (orderRepository.existsByDeliverySlotId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This delivery time has orders against it, so it can't be deleted. "
+                            + "Switch it off instead and it will stop being offered.");
+        }
         slotRepository.deleteById(id);
     }
 
@@ -152,7 +253,7 @@ public class DeliverySlotService {
 
     private DeliverySlotAdminDto toAdminDto(DeliverySlot slot) {
         return new DeliverySlotAdminDto(slot.getId(), slot.getLabel(), slot.getStartTime(),
-                slot.getEndTime(), slot.getMaxOrders(), ordersToday(slot.getId()),
+                slot.getEndTime(), slot.getMaxOrders(), ordersOn(slot.getId(), LocalDate.now(KITCHEN_ZONE)),
                 slot.isActive(), slot.getSortOrder());
     }
 }

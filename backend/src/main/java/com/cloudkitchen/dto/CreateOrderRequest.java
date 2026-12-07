@@ -35,6 +35,14 @@ public class CreateOrderRequest {
     // current value is known.
     private Long deliverySlotId;
 
+    // The day the checkout page was offering when the customer picked. Sent back so the server
+    // can refuse a stale choice: a page opened at 21:50 offers tonight, and if it is submitted
+    // at 22:10 the server is now offering tomorrow morning for the same slot id. Without this
+    // the order would be accepted for a day the customer never agreed to.
+    // Nullable - a cached older build of the site does not send it, and those orders are still
+    // worth taking.
+    private java.time.LocalDate deliveryDate;
+
     private Boolean expressDelivery;
 
     @NotEmpty
@@ -86,6 +94,9 @@ public class CreateOrderRequest {
 
     public Long getDeliverySlotId() { return deliverySlotId; }
     public void setDeliverySlotId(Long deliverySlotId) { this.deliverySlotId = deliverySlotId; }
+
+    public java.time.LocalDate getDeliveryDate() { return deliveryDate; }
+    public void setDeliveryDate(java.time.LocalDate deliveryDate) { this.deliveryDate = deliveryDate; }
 
     public Boolean getExpressDelivery() { return expressDelivery; }
     public void setExpressDelivery(Boolean expressDelivery) { this.expressDelivery = expressDelivery; }

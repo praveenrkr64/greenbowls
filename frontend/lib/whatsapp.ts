@@ -17,6 +17,24 @@ import { Coupon, OrderResponse } from "./types";
  */
 const DEFAULT_COUNTRY_CODE = "91";
 
+/**
+ * The link customers are sent. Overridable in Vercel so it can change without a code deploy.
+ *
+ * <p>NOT greenbowls.com - that domain resolves elsewhere and belongs to someone else. Sending
+ * customers there would hand them to another business.
+ */
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://www.mrgreenbowls.com";
+
+/**
+ * WhatsApp markup: asterisks bold a run of text, and the client strips the marks when it
+ * renders. Bold and monospace cannot be nested, so a code that must stand out AND be easy to
+ * copy gets bold plus a line of its own - the line break is what lets a tap-and-hold grab the
+ * code and nothing else.
+ */
+function bold(text: string): string {
+  return `*${text}*`;
+}
+
 /** Normalises a stored phone into the digits-only, country-coded form wa.me expects. */
 export function toWhatsAppNumber(phone: string | null | undefined): string | null {
   if (!phone) return null;
@@ -35,7 +53,7 @@ export function toWhatsAppNumber(phone: string | null | undefined): string | nul
 export function outForDeliveryMessage(order: OrderResponse, restaurantName: string): string {
   const firstName = (order.customerName || "").split(" ")[0] || "there";
   const lines = [
-    `Hi ${firstName}, your ${restaurantName} order #${order.id} is out for delivery.`,
+    `Hi ${firstName}, your ${bold(restaurantName)} order #${order.id} is out for delivery.`,
   ];
   if (order.deliveryAgentName) {
     lines.push(
@@ -45,7 +63,9 @@ export function outForDeliveryMessage(order: OrderResponse, restaurantName: stri
     );
   }
   lines.push("See you shortly!");
-  return lines.join("\n\n");
+  // Same shape as the coupon message: the details as one tight block, a blank line, then the
+  // link on its own so it stands apart.
+  return lines.join("\n") + `\n\n${SITE_URL}`;
 }
 
 /** Full wa.me URL, or null when the customer's number cannot be used. */
@@ -73,12 +93,13 @@ export function couponMessage(coupon: Coupon, restaurantName: string): string {
     month: "short",
     year: "numeric",
   });
+  // Single newlines keep the three facts as one tight block; the only blank line is before the
+  // call to action, so it reads as a separate instruction rather than more of the same text.
   return [
-    `Thanks for ordering from ${restaurantName}!`,
-    `Here is a coupon for your next order: ${coupon.code}`,
+    `Thanks for ordering from ${bold(restaurantName)}!`,
+    `Here is a coupon for your next order: ${bold(coupon.code)}`,
     `${coupon.description}. Valid until ${expires}.`,
-    "Just enter the code at checkout.",
-  ].join("\n\n");
+  ].join("\n") + `\n\nJust enter the code at checkout: ${SITE_URL}`;
 }
 
 /** wa.me link for sending a coupon, or null when the number cannot be used. */
