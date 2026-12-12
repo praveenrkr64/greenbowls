@@ -1,0 +1,10 @@
+tunnel: 17d26b36-8cc8-4243-9574-c3a1d3c89204
+credentials-file: C:\Users\prave\.cloudflared\17d26b36-8cc8-4243-9574-c3a1d3c89204.json
+
+ingress:
+  - hostname: api.mrgreenbowls.com
+    # 127.0.0.1, not localhost: Windows sometimes resolves "localhost" to ::1 first,
+    # but Docker Desktop's port mapping only listens on IPv4 - that mismatch caused
+    # a hard-to-diagnose 502 the first time this tunnel was set up.
+    service: http://127.0.0.1:8080
+  - service: http_status:404
