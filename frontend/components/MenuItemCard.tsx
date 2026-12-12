@@ -32,11 +32,16 @@ export default function MenuItemCard({ item }: { item: MenuItem }) {
     <>
       <article className="px-5 py-5">
         {item.imageUrl && (
-          <img
-            src={item.imageUrl}
-            alt={plainRichText(item.name)}
-            className="w-full h-44 sm:h-52 object-cover rounded-xl mb-4"
-          />
+          // object-contain + a fixed aspect box, not object-cover: the dish photos are near-
+          // square and a cover crop was slicing off the top/bottom of the bowl. The pale
+          // background fills the letterboxing so a near-square photo doesn't float on bare white.
+          <div className="w-full aspect-[4/3] rounded-xl mb-4 bg-leaf-pale/40 overflow-hidden">
+            <img
+              src={item.imageUrl}
+              alt={plainRichText(item.name)}
+              className="w-full h-full object-contain"
+            />
+          </div>
         )}
 
         {/* On a phone the badge sits ABOVE the name, not beside it. Beside it, the badge took

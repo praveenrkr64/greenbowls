@@ -36,15 +36,13 @@ export default function MenuCategoryAccordion({ menu, categories: categoryDescri
     const rb = orderOf.has(b) ? (orderOf.get(b) as number) : Number.MAX_SAFE_INTEGER;
     return ra - rb;
   });
-  // COLLAPSED, not expanded. Every category is open on arrival so the dishes are simply there
-  // to scroll through, and a customer closes the ones they are not interested in. Tracking the
-  // closed ones rather than the open ones means the default needs no seeding, and a category
-  // the kitchen adds later is open too - with an `expanded` set, a new category would arrive
-  // closed and silently hide its dishes.
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // EXPANDED, not collapsed. Categories arrive closed so the customer sees the menu's shape
+  // first and opens the ones they want - tracking the expanded ones rather than the collapsed
+  // ones means a category the kitchen adds later starts closed too, consistent with the rest.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   function toggle(category: string) {
-    setCollapsed((prev) => {
+    setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(category)) {
         next.delete(category);
@@ -57,9 +55,9 @@ export default function MenuCategoryAccordion({ menu, categories: categoryDescri
 
   /** Opens a category if it is closed, then brings it to the top of the screen. */
   function jumpTo(category: string) {
-    setCollapsed((prev) => {
+    setExpanded((prev) => {
       const next = new Set(prev);
-      next.delete(category);
+      next.add(category);
       return next;
     });
     // After the state change has painted, otherwise the target is still its collapsed height
@@ -87,7 +85,7 @@ export default function MenuCategoryAccordion({ menu, categories: categoryDescri
 
       {categories.map((category) => {
         const items = menu.filter((m) => m.category === category);
-        const isOpen = !collapsed.has(category);
+        const isOpen = expanded.has(category);
         const Icon = iconForCategory(category);
         // Prefer the admin-set category description so customers understand what the
         // category is about; fall back to borrowing an item's own description when no
